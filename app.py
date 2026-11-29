@@ -944,6 +944,7 @@ class MouseTab(QWidget):
 
 class ScrcpyTab(QWidget):
     changed = pyqtSignal()
+    apply_video = pyqtSignal()                    # guardar y reabrir la ventana del juego
     log = pyqtSignal(str)
     keyboard_mode = "disabled"        # lo pone la ventana principal (depende del chat)
 
@@ -1177,6 +1178,81 @@ class ScrcpyTab(QWidget):
                 w.setEnabled(False)
         lay.addWidget(box)
 
+        box = QGroupBox("Filtros de imagen (vkBasalt, experimental)")
+        form = QFormLayout(box)
+        if IS_WINDOWS:
+            form.addRow(self._hint("Pendiente en Windows (sera con ReShade sobre scrcpy.exe). Por ahora solo Linux."))
+        self.filters = QCheckBox("Aplicar filtros a la imagen del juego (nitidez y color)")
+        form.addRow(self.filters)
+        row = QHBoxLayout()
+        self.f_sharpen = QComboBox()
+        self.f_sharpen.addItem("DLS (con reduccion de ruido)", "dls")
+        self.f_sharpen.addItem("CAS (AMD)", "cas")
+        self.f_sharpen.addItem("Sin nitidez", "off")
+        row.addWidget(self.f_sharpen)
+        row.addWidget(QLabel("intensidad:"))
+        self.f_sharpness = _dspin(0.0, 1.0, 0.05, 2)
+        row.addWidget(self.f_sharpness)
+        self.f_denoise_lbl = QLabel("ruido:")
+        row.addWidget(self.f_denoise_lbl)
+        self.f_denoise = _dspin(0.0, 1.0, 0.05, 2)
+        self.f_denoise.setToolTip("Solo DLS: mas alto = marca menos el ruido y los cuadritos del video")
+        row.addWidget(self.f_denoise)
+        row.addStretch()
+        form.addRow("Nitidez:", row)
+        row = QHBoxLayout()
+        self.f_vibrance = QCheckBox("Vibrance (colores mas vivos)")
+        row.addWidget(self.f_vibrance)
+        row.addWidget(QLabel("intensidad:"))
+        self.f_vib_amount = _dspin(-1.0, 1.0, 0.05, 2)
+        self.f_vib_amount.setToolTip("0.25-0.5 se ve natural; mas alto pone naranjas la piel y la madera. "
+                                     "Negativo = menos color")
+        row.addWidget(self.f_vib_amount)
+        row.addStretch()
+        form.addRow("Color:", row)
+        self.f_deband = QCheckBox("Deband: quita escalones en cielos y degradados (agrega grano fino en hojas)")
+        form.addRow(self.f_deband)
+        self.f_smaa = QCheckBox("SMAA: suaviza bordes dentados (puede verse un poco mas blando)")
+        form.addRow(self.f_smaa)
+        row = QHBoxLayout()
+        self.f_key = QComboBox()
+        for k in C.FILTER_KEYS:
+            self.f_key.addItem(k, k)
+        row.addWidget(self.f_key)
+        row.addWidget(self._hint("prende y apaga los filtros en el juego para comparar (con el control detenido)"),
+                      1)
+        form.addRow("Tecla para comparar:", row)
+        row = QHBoxLayout()
+        self.f_shaders = QLineEdit()
+        self.f_shaders.setPlaceholderText("vacio = buscar Vibrance.fx solo (~/reshade-shaders, /usr/share/reshade...)")
+        row.addWidget(self.f_shaders, 1)
+        b = QPushButton("...")
+        b.clicked.connect(self._pick_shaders)
+        row.addWidget(b)
+        form.addRow("Shaders de ReShade:", row)
+        row = QHBoxLayout()
+        b_fcheck = QPushButton("Revisar filtros")
+        b_fcheck.clicked.connect(self.check_filters)
+        row.addWidget(b_fcheck)
+        self.b_fapply = QPushButton("Aplicar ahora (reabre el video)")
+        self.b_fapply.setToolTip("Guarda y reabre la ventana del juego para ver los cambios (2-3 s en negro)")
+        self.b_fapply.clicked.connect(self.apply_video.emit)
+        row.addWidget(self.b_fapply)
+        row.addStretch()
+        form.addRow(row)
+        form.addRow("", self._hint(
+            "Necesita: vkBasalt (paru -S vkbasalt) y scrcpy 4.0+. Para el color, los shaders de ReShade: "
+            "git clone -b nvidia https://github.com/crosire/reshade-shaders ~/reshade-shaders. kb2pad abre "
+            "scrcpy con Vulkan y usa su propia config (no toca ~/.config/vkBasalt). Funciona junto con la "
+            "generacion de cuadros. Recomendado: DLS 0.5 / ruido 0.2 + Vibrance 0.35; Deband agrega grano."))
+        self._filter_widgets = (self.filters, self.f_sharpen, self.f_sharpness, self.f_denoise, self.f_vibrance,
+                                self.f_vib_amount, self.f_deband, self.f_smaa, self.f_key, self.f_shaders, b,
+                                b_fcheck, self.b_fapply)
+        if IS_WINDOWS:
+            for w in self._filter_widgets:
+                w.setEnabled(False)
+        lay.addWidget(box)
+
         box = QGroupBox("Al iniciar el juego")
         form = QFormLayout(box)
         self.ask_on_start = QCheckBox("Preguntar al iniciar: abrir una app (con buscador) o solo mostrar la pantalla")
@@ -1235,6 +1311,15 @@ class ScrcpyTab(QWidget):
                   self.launch_app, self.wait_landscape, self.ask_on_start, self.lsfg, self.lsfg_perf, self.dgpu):
             w.toggled.connect(self._changed)
         self.lsfg.toggled.connect(self._sync)
+        for w in (self.filters, self.f_vibrance, self.f_deband, self.f_smaa):
+            w.toggled.connect(self._changed)
+            w.toggled.connect(self._sync)
+        for w in (self.f_sharpness, self.f_denoise, self.f_vib_amount):
+            w.valueChanged.connect(self._changed)
+        for w in (self.f_sharpen, self.f_key):
+            w.currentIndexChanged.connect(self._changed)
+        self.f_sharpen.currentIndexChanged.connect(self._sync)
+        self.f_shaders.textChanged.connect(self._changed)
         self.lsfg_mult.currentIndexChanged.connect(self._changed)
         self.lsfg_flow.valueChanged.connect(self._changed)
         self.lsfg_proc = QProcess(self)
@@ -1271,6 +1356,14 @@ class ScrcpyTab(QWidget):
         if not IS_WINDOWS:
             for w in (self.lsfg_mult, self.lsfg_flow, self.lsfg_perf):
                 w.setEnabled(self.lsfg.isChecked())
+            on = self.filters.isChecked()
+            for w in self._filter_widgets[1:]:
+                w.setEnabled(on)
+            sharp = self.f_sharpen.currentData() != "off"
+            self.f_sharpness.setEnabled(on and sharp)
+            self.f_denoise.setEnabled(on and self.f_sharpen.currentData() == "dls")
+            self.f_denoise_lbl.setEnabled(on and self.f_sharpen.currentData() == "dls")
+            self.f_vib_amount.setEnabled(on and self.f_vibrance.isChecked())
 
     def _changed(self, *_):
         self._update_preview()
@@ -1297,6 +1390,16 @@ class ScrcpyTab(QWidget):
             "lsfg_flow_scale": round(self.lsfg_flow.value(), 2),
             "lsfg_performance": self.lsfg_perf.isChecked(),
             "dgpu": self.dgpu.isChecked(),
+            "filters": self.filters.isChecked(),
+            "filter_sharpen": self.f_sharpen.currentData() or "dls",
+            "filter_sharpness": round(self.f_sharpness.value(), 2),
+            "filter_denoise": round(self.f_denoise.value(), 2),
+            "filter_vibrance": self.f_vibrance.isChecked(),
+            "filter_vibrance_amount": round(self.f_vib_amount.value(), 2),
+            "filter_deband": self.f_deband.isChecked(),
+            "filter_smaa": self.f_smaa.isChecked(),
+            "filter_toggle_key": self.f_key.currentData() or "Home",
+            "filter_shaders": self.f_shaders.text().strip(),
             "extra_args": self.extra.text().strip(),
             "launch_app": self.launch_app.isChecked(),
             "package": self.package.text().strip(),
@@ -1545,6 +1648,28 @@ class ScrcpyTab(QWidget):
         box = QMessageBox.information if code == 0 and dll else QMessageBox.warning
         box(self, "lsfg-vk", f"{out or 'Sin salida'}\n\n{dll_txt}\n{scr}")
 
+    def _pick_shaders(self):
+        folder = QFileDialog.getExistingDirectory(self, "Carpeta de shaders de ReShade",
+                                                  self.f_shaders.text() or str(Path.home()))
+        if folder:
+            self.f_shaders.setText(folder)
+
+    def check_filters(self):
+        layer = C.find_vkbasalt()
+        vib = C.find_vibrance(self.f_shaders.text().strip())
+        ver = self._version()
+        lines = [f"vkBasalt: {layer}" if layer else
+                 "vkBasalt: NO instalado. Instalalo con: paru -S vkbasalt (o yay -S vkbasalt)",
+                 f"Vibrance.fx: {vib[0]}" if vib else
+                 "Vibrance.fx: no lo encontre (solo hace falta para el color). Descargalo con:\n"
+                 "git clone -b nvidia https://github.com/crosire/reshade-shaders ~/reshade-shaders\n"
+                 "o elige la carpeta donde esta Vibrance.fx (junto a ReShade.fxh).",
+                 f"scrcpy: {'.'.join(map(str, ver))}" + ("" if tuple(ver) >= (4, 0) else " (necesita 4.0 o mas nuevo)")
+                 if ver else "scrcpy: no lo encontre",
+                 f"Config que escribe kb2pad: {C.VKB_CONF}"]
+        box = QMessageBox.information if layer and ver and tuple(ver) >= (4, 0) else QMessageBox.warning
+        box(self, "Filtros de imagen", "\n\n".join(lines))
+
     def _lsfg_check_failed(self, _err):
         if self.lsfg_proc.state() == QProcess.ProcessState.NotRunning:
             QMessageBox.warning(self, "lsfg-vk", "No encontre lsfg-vk-cli.\n\nInstalalo con: sudo pacman -S lsfg-vk "
@@ -1561,6 +1686,7 @@ class ScrcpyTab(QWidget):
             cmd = C.build_scrcpy_cmd(vals, window, self._version(), keyboard=self.keyboard_mode)
             env = C.scrcpy_env_overrides(vals, self.keyboard_mode, self._version())
             env.pop("DISABLE_LSFGVK", None)          # detalle interno, no estorba en la vista previa
+            env.pop("DISABLE_VKBASALT", None)
             prefix = " ".join(f"{k}={v}" for k, v in env.items())
             self.preview.setPlainText((prefix + " " if prefix else "") + " ".join(cmd))
         except ValueError as exc:
@@ -1587,6 +1713,16 @@ class ScrcpyTab(QWidget):
         self.lsfg_flow.setValue(float(sc.get("lsfg_flow_scale") or 1.0))
         self.lsfg_perf.setChecked(bool(sc.get("lsfg_performance")))
         self.dgpu.setChecked(bool(sc.get("dgpu")))
+        self.filters.setChecked(bool(sc.get("filters")))
+        self.f_sharpen.setCurrentIndex(max(0, self.f_sharpen.findData(sc.get("filter_sharpen", "dls"))))
+        self.f_sharpness.setValue(float(sc.get("filter_sharpness", 0.5)))
+        self.f_denoise.setValue(float(sc.get("filter_denoise", 0.2)))
+        self.f_vibrance.setChecked(bool(sc.get("filter_vibrance", True)))
+        self.f_vib_amount.setValue(float(sc.get("filter_vibrance_amount", 0.35)))
+        self.f_deband.setChecked(bool(sc.get("filter_deband")))
+        self.f_smaa.setChecked(bool(sc.get("filter_smaa")))
+        self.f_key.setCurrentIndex(max(0, self.f_key.findData(sc.get("filter_toggle_key", "Home"))))
+        self.f_shaders.setText(sc.get("filter_shaders", ""))
         self.extra.setText(sc["extra_args"])
         self.launch_app.setChecked(bool(sc["launch_app"]))
         self.package.setText(sc["package"])
@@ -3159,6 +3295,7 @@ class MainWindow(QMainWindow):
         for t in (self.t_bind, self.t_sticks, self.t_mouse, self.t_touch, self.t_scrcpy):
             t.changed.connect(self.mark_dirty)
         self.t_scrcpy.log.connect(self.append_log)
+        self.t_scrcpy.apply_video.connect(self._apply_video_now)
         self.t_sticks.keyboard_settings.connect(self.open_keyboard_settings)
 
         self.logbox = QPlainTextEdit()
@@ -3446,6 +3583,10 @@ class MainWindow(QMainWindow):
                         self._update_hud()
                         continue
                 self.append_log(f"[{tag}] {line}")
+                if tag == "juego" and "vkBasalt err" in line and not getattr(self, "_vkb_err", False):
+                    self._vkb_err = True
+                    self.append_log("[filtros] vkBasalt fallo (si scrcpy se cerro, fue eso): revisa la carpeta de "
+                                    "shaders con 'Revisar filtros' o apaga Filtros de imagen")
                 if tag == "control":
                     self._engine_line(line.strip())
 
@@ -3705,7 +3846,8 @@ class MainWindow(QMainWindow):
                 # sin el dll lsfg-vk tumba a scrcpy: mejor abrirlo sin generacion de cuadros y avisar
                 env.remove("LSFGVK_ENV")
                 env.insert("DISABLE_LSFGVK", "1")
-                cmd = [t for t in cmd if t != "--render-driver=vulkan"]
+                if not C.filters_active(sc, ver):
+                    cmd = [t for t in cmd if t != "--render-driver=vulkan"]
                 self.append_log("[juego] generacion de cuadros apagada: no encontre lsfg-vk.dll. " + (
                     f"Lossless Scaling esta en {install} pero sin la beta: en Steam ve a Propiedades → Betas "
                     "y elige \"lsfg-vk\"." if install else
@@ -3717,6 +3859,25 @@ class MainWindow(QMainWindow):
                                 + (", rendimiento" if sc.get("lsfg_performance") else "") + ")")
             else:
                 self.append_log("[juego] generacion de cuadros apagada: necesita scrcpy 4.0 o mas nuevo")
+        if "DISABLE_VKBASALT" in overrides:
+            env.remove("ENABLE_VKBASALT")            # los filtros los decide la pestaña, no el entorno
+        elif C.filters_active(sc, ver):
+            conf, notes = C.write_vkbasalt_config(sc)
+            for n in notes:
+                self.append_log(f"[filtros] {n}")
+            if conf:
+                fx = C.filter_effects(sc, vibrance="sin color" not in " ".join(notes))
+                self.append_log(f"[filtros] {' + '.join(fx)} (tecla {sc.get('filter_toggle_key', 'Home')} "
+                                "para comparar)")
+            else:
+                env.remove("ENABLE_VKBASALT")
+                env.remove("VKBASALT_CONFIG_FILE")
+                env.insert("DISABLE_VKBASALT", "1")
+                if not C.lsfg_active(sc, ver):
+                    cmd = [t for t in cmd if t != "--render-driver=vulkan"]
+        elif sc.get("filters") and not IS_WINDOWS:
+            self.append_log("[filtros] apagados: necesitan scrcpy 4.0 o mas nuevo")
+        self._vkb_err = False
         self.game.setProcessEnvironment(env)
         self.append_log("[juego] " + " ".join(cmd))
         self._game_gen += 1
@@ -4276,6 +4437,15 @@ class MainWindow(QMainWindow):
         """Si la ventana no cierra en 3 s, forzarla; solo esa (no una que se abra despues)."""
         gen = self._game_gen
         QTimer.singleShot(3000, lambda: gen == self._game_gen and self.game_running() and self.game.kill())
+
+    def _apply_video_now(self):
+        if not self.save(quiet=True):
+            return
+        if self.game_running():
+            self.append_log("[juego] reabriendo la ventana con la config nueva")
+            self.restart_video()
+        else:
+            self.append_log("Guardado: se aplica al abrir el juego")
 
     def restart_video(self):
         """Reabre la ventana de scrcpy con la config actual (el juego sigue en el celular)."""

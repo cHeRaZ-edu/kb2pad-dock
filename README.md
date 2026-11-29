@@ -266,6 +266,32 @@ En el HUD, el renglon **LSFG** muestra el multiplicador activo y los FPS estimad
 (*VIDEO* × multiplicador, ej. `LSFG x2 → ~60 fps`); dice *apagado* si scrcpy abrio sin lsfg-vk. Es un
 estimado: lsfg-vk no reporta cuantos cuadros genera.
 
+## Filtros de imagen (experimental, Linux)
+
+Nitidez y color sobre la imagen del juego con [vkBasalt](https://github.com/DadSchoorse/vkBasalt), una
+capa de Vulkan como lsfg-vk. Funciona junto con la generación de cuadros. En **Juego (scrcpy) → Filtros
+de imagen**:
+
+- **Nitidez**: DLS (con reducción de ruido, marca menos los cuadritos del video) o CAS (AMD).
+- **Color**: Vibrance, que satura los colores apagados sin quemar los vivos. Entre 0.25 y 0.5 se ve
+  natural.
+- **Deband**: quita los escalones en cielos y degradados, pero agrega un grano fino en hojas grandes.
+- **SMAA**: suaviza los bordes dentados.
+- **Tecla para comparar** (Inicio por defecto): prende y apaga los filtros en el juego. Funciona con
+  el control detenido.
+- **Aplicar ahora**: guarda y reabre la ventana del juego para ver los cambios.
+
+Necesita:
+
+1. vkBasalt: `paru -S vkbasalt` (AUR).
+2. Para el color, los shaders de ReShade:
+   `git clone -b nvidia https://github.com/crosire/reshade-shaders ~/reshade-shaders`.
+   kb2pad busca `Vibrance.fx` solo, o puedes elegir la carpeta.
+3. scrcpy 4.0+. kb2pad lo abre con Vulkan.
+
+kb2pad escribe su propia config en `~/.config/kb2pad/vkbasalt/` y no toca `~/.config/vkBasalt`. *Revisar
+filtros* dice qué falta. En Windows está pendiente; se hará con ReShade.
+
 ## Iniciar el juego
 
 Con **Iniciar juego** (o **Iniciar todo**) la app pregunta qué hacer:

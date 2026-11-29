@@ -313,6 +313,18 @@ DEFAULT_CONFIG = {
         "lsfg_flow_scale": 1.0,             # resolucion del calculo de movimiento (menos = mas rapido)
         "lsfg_performance": False,          # modelo ligero (un poco menos de calidad)
         "dgpu": False,                      # abrir scrcpy en la GPU dedicada (PRIME, laptops hibridas)
+        # Filtros de imagen con vkBasalt (capa de Vulkan, solo Linux): nitidez, color, deband, SMAA.
+        # kb2pad escribe su propia config (CONFIG_DIR/vkbasalt) y no toca ~/.config/vkBasalt
+        "filters": False,
+        "filter_sharpen": "dls",            # dls (nitidez con reduccion de ruido) | cas (AMD) | off
+        "filter_sharpness": 0.5,
+        "filter_denoise": 0.2,              # solo DLS: mas alto = marca menos el ruido del video
+        "filter_vibrance": True,            # colores mas vivos (Vibrance.fx de reshade-shaders)
+        "filter_vibrance_amount": 0.35,
+        "filter_deband": False,             # quita escalones en cielos y degradados (agrega grano fino)
+        "filter_smaa": False,               # suaviza bordes dentados
+        "filter_toggle_key": "Home",        # tecla para prender/apagar los filtros en el juego
+        "filter_shaders": "",               # carpeta con Vibrance.fx ("" = buscarla sola)
         "extra_args": "",
         "max_size": 0,                      # lado mayor del video en px (0 = resolucion original)
         "no_audio": False,                  # sin audio en la PC (suena el celular)
@@ -947,6 +959,124 @@ def lsfg_active(sc, version=None):
     return bool(sc.get("lsfg")) and os.name != "nt" and (version is None or tuple(version) >= (4, 0))
 
 
+# ================================================================ filtros de imagen (vkBasalt)
+VKB_DIR = CONFIG_DIR / "vkbasalt"
+VKB_CONF = VKB_DIR / "vkBasalt.conf"
+FILTER_KEYS = ("Home", "End", "Insert", "Pause", "Scroll_Lock", "F12")
+_LAYER_DIRS = ("/usr/share/vulkan/implicit_layer.d", "/etc/vulkan/implicit_layer.d",
+               "/usr/local/share/vulkan/implicit_layer.d", "~/.local/share/vulkan/implicit_layer.d")
+_SHADER_ROOTS = ("~/reshade-shaders", "~/.local/share/reshade", "~/.config/vkBasalt", "/usr/share/reshade",
+                 "/usr/share/reshade-shaders", "/opt/reshade", "/opt/reshade-shaders")
+
+
+def filters_active(sc, version=None):
+    """Filtros pedidos, en Linux y con scrcpy 4.0+ (dibuja con Vulkan)."""
+    return bool(sc.get("filters")) and os.name != "nt" and (version is None or tuple(version) >= (4, 0))
+
+
+def find_vkbasalt():
+    """Manifiesto de la capa de vkBasalt (vkBasalt.json) o None si no esta instalado."""
+    for d in _LAYER_DIRS:
+        try:
+            for f in Path(d).expanduser().iterdir():
+                if "basalt" in f.name.lower() and f.suffix == ".json":
+                    return str(f)
+        except OSError:
+            continue
+    return None
+
+
+def find_vibrance(custom=""):
+    """(Vibrance.fx, carpeta de includes, carpeta de texturas) o None. Busca en la carpeta elegida y en
+    los lugares de siempre (reshade-shaders clonado en ~, paquetes del sistema). Cualquier rama sirve
+    mientras ReShade.fxh este junto al shader (en la rama 'nvidia' todo va en ShadersAndTextures)."""
+    roots = [custom] if custom else []
+    roots += list(_SHADER_ROOTS)
+    for root in roots:
+        base = Path(root).expanduser()
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if len(Path(dirpath).relative_to(base).parts) > 3:
+                dirnames[:] = []
+                continue
+            if "Vibrance.fx" in filenames and "ReShade.fxh" in filenames:
+                inc = Path(dirpath)
+                tex = inc.parent / "Textures"
+                return str(inc / "Vibrance.fx"), str(inc), str(tex if tex.is_dir() else inc)
+    return None
+
+
+def filter_effects(sc, vibrance=True):
+    """Efectos de vkBasalt en orden: primero lo que limpia el video, luego nitidez, al final el color."""
+    fx = []
+    if sc.get("filter_deband"):
+        fx.append("deband")
+    if sc.get("filter_smaa"):
+        fx.append("smaa")
+    if sc.get("filter_sharpen") in ("dls", "cas"):
+        fx.append(sc["filter_sharpen"])
+    if vibrance and sc.get("filter_vibrance"):
+        fx.append("vibrance")
+    return fx
+
+
+def _clamp(v, default, lo, hi):
+    try:
+        return min(hi, max(lo, float(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def write_vkbasalt_config(sc):
+    """Escribe CONFIG_DIR/vkbasalt/vkBasalt.conf (y una copia de Vibrance.fx con tu intensidad).
+    Regresa (ruta o None, [avisos]). None = no hay nada que aplicar (sin capa o sin efectos)."""
+    notes = []
+    if not find_vkbasalt():
+        return None, ["no encontre vkBasalt (instalalo con: paru -S vkbasalt)"]
+    lines, vib = [], None
+    if sc.get("filter_vibrance"):
+        found = find_vibrance((sc.get("filter_shaders") or "").strip())
+        if not found:
+            notes.append("sin color: no encontre Vibrance.fx (git clone -b nvidia "
+                         "https://github.com/crosire/reshade-shaders ~/reshade-shaders)")
+        else:
+            fx, inc, tex = found
+            amount = _clamp(sc.get("filter_vibrance_amount"), 0.35, -1.0, 2.0)
+            try:
+                text = Path(fx).read_text(errors="ignore")
+                # el valor por defecto de 'uniform float Vibrance < ... > = 0.15;' (no VibranceRGBBalance)
+                new, n = re.subn(r"(uniform\s+float\s+Vibrance\s*<[^>]*>\s*=\s*)-?[\d.]+", 
+                                 lambda m: m.group(1) + f"{amount:.3f}", text, count=1)
+                VKB_DIR.mkdir(parents=True, exist_ok=True)
+                if n:
+                    (VKB_DIR / "Vibrance.fx").write_text(new)
+                    vib = str(VKB_DIR / "Vibrance.fx")
+                else:
+                    vib = fx
+                    notes.append("no pude ajustar la intensidad del color: uso el valor del shader")
+            except OSError as exc:
+                vib = fx
+                notes.append(f"no pude copiar Vibrance.fx ({exc}): uso el original")
+            lines += [f"vibrance = {vib}", f"reshadeIncludePath = {inc}", f"reshadeTexturePath = {tex}"]
+    effects = filter_effects(sc, vibrance=vib is not None)
+    if not effects:
+        return None, notes + ["no hay filtros que aplicar"]
+    key = sc.get("filter_toggle_key") if sc.get("filter_toggle_key") in FILTER_KEYS else "Home"
+    sharp = _clamp(sc.get("filter_sharpness"), 0.5, 0.0, 1.0)
+    head = [f"effects = {':'.join(effects)}", f"toggleKey = {key}", "enableOnLaunch = True",
+            f"casSharpness = {sharp:.2f}", f"dlsSharpness = {sharp:.2f}",
+            f"dlsDenoise = {_clamp(sc.get('filter_denoise'), 0.2, 0.0, 1.0):.2f}"]
+    try:
+        VKB_DIR.mkdir(parents=True, exist_ok=True)
+        VKB_CONF.write_text("# generado por kb2pad: se reescribe al abrir el juego\n" +
+                            "\n".join(head + lines) + "\n")
+    except OSError as exc:
+        return None, notes + [f"no pude escribir {VKB_CONF} ({exc})"]
+    return str(VKB_CONF), notes
+
+
 def build_scrcpy_cmd(sc, window=None, version=None, keyboard="disabled", print_fps=False):
     """window: (x, y, w, h) para abrir la ventana ahi (si no, la posicion fija si esta activada).
     version: (mayor, menor) de scrcpy; desde la 4.0 la ventana guarda la proporcion del video y no
@@ -979,8 +1109,9 @@ def build_scrcpy_cmd(sc, window=None, version=None, keyboard="disabled", print_f
         x, y, w, h = (int(v) for v in window)
         cmd += [f"--window-x={x}", f"--window-y={y}", f"--window-width={w}", f"--window-height={h}"]
     extra = shlex.split(sc["extra_args"]) if sc.get("extra_args") else []
-    if lsfg_active(sc, version) and not any(t.startswith("--render-driver") for t in extra):
-        cmd.append("--render-driver=vulkan")      # lsfg-vk es una capa de Vulkan: con OpenGL no lo ve
+    if (lsfg_active(sc, version) or filters_active(sc, version)) \
+            and not any(t.startswith("--render-driver") for t in extra):
+        cmd.append("--render-driver=vulkan")      # lsfg-vk y vkBasalt son capas de Vulkan: con OpenGL no las ve
     if (version and tuple(version) >= (4, 0) and sc.get("rotate_fit") == "screen"
             and "--no-window-aspect-ratio-lock" not in extra):
         cmd.append("--no-window-aspect-ratio-lock")
@@ -1188,4 +1319,8 @@ def scrcpy_env_overrides(sc, keyboard="disabled", version=None):
                     "LSFGVK_PERFORMANCE_MODE": "1" if sc.get("lsfg_performance") else "0"})
     else:
         env["DISABLE_LSFGVK"] = "1"         # que un perfil tuyo de lsfg-vk-ui no se active sin pedirlo
+    if filters_active(sc, version):
+        env.update({"ENABLE_VKBASALT": "1", "VKBASALT_CONFIG_FILE": str(VKB_CONF)})
+    else:
+        env["DISABLE_VKBASALT"] = "1"       # aunque abras kb2pad con ENABLE_VKBASALT=1
     return env

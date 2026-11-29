@@ -3279,8 +3279,6 @@ class MainWindow(QMainWindow):
         self.btn_all.clicked.connect(self.start_all)
         self.btn_save = QPushButton("Guardar")
         self.btn_save.clicked.connect(self.save)
-        self.chk_debug = QCheckBox("Mostrar teclas en el log")
-        self.chk_debug.toggled.connect(self.toggle_debug)
         self.lbl_mode_icon = QLabel()
         self.lbl_mode = QLabel()
         self.lbl_phone = QLabel()
@@ -3289,7 +3287,6 @@ class MainWindow(QMainWindow):
                   self.lbl_mode_icon, self.lbl_mode, self.lbl_phone):
             bar.addWidget(w)
         bar.addStretch()
-        bar.addWidget(self.chk_debug)
         bar.addWidget(self.btn_save)
         root.addLayout(bar)
 
@@ -3324,19 +3321,34 @@ class MainWindow(QMainWindow):
         self.t_scrcpy.apply_video.connect(self._apply_video_now)
         self.t_sticks.keyboard_settings.connect(self.open_keyboard_settings)
 
+        # --- pestaña Desarrollo: el log completo y la depuracion (se muestra desde Archivo → Modo desarrollo)
+        self.t_dev = QWidget()
+        dv = QVBoxLayout(self.t_dev)
+        row = QHBoxLayout()
+        self.chk_debug = QCheckBox("Mostrar teclas en el log")
+        self.chk_debug.toggled.connect(self.toggle_debug)
+        row.addWidget(self.chk_debug)
+        self.chk_errlog = QCheckBox("Guardar errores en error.log (tambien los cierres de golpe)")
+        self.chk_errlog.toggled.connect(self._dev_errlog)
+        row.addWidget(self.chk_errlog)
+        row.addStretch()
+        for text, slot in (("Abrir error.log", self._open_crash_log), ("Copiar log", self._copy_log),
+                           ("Limpiar", lambda: self.logbox.clear())):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        dv.addLayout(row)
         self.logbox = QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(3000)
         mono = QFont("monospace")
         mono.setStyleHint(QFont.StyleHint.Monospace)
         self.logbox.setFont(mono)
-
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(self.tabs)
-        split.addWidget(self.logbox)
-        split.setSizes([560, 220])
-        root.addWidget(split, 1)
+        dv.addWidget(self.logbox, 1)
+        self.dev_index = self.tabs.addTab(self.t_dev, "Desarrollo")
+        root.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
+        self.statusBar().setSizeGripEnabled(False)   # sin el log a la vista, lo importante sale aqui
 
         # --- menu
         menu = self.menuBar().addMenu("Archivo")
@@ -3354,6 +3366,11 @@ class MainWindow(QMainWindow):
         act = QAction("Restaurar valores por defecto", self)
         act.triggered.connect(self.restore_defaults)
         menu.addAction(act)
+        menu.addSeparator()
+        self.act_dev = QAction("Modo desarrollo (pestaña con el log)", self)
+        self.act_dev.setCheckable(True)
+        self.act_dev.toggled.connect(self._dev_toggle)
+        menu.addAction(self.act_dev)
         if IS_WINDOWS:
             menu.addSeparator()
             act = QAction("Instalar ViGEmBus (driver del control virtual)", self)
@@ -3508,6 +3525,11 @@ class MainWindow(QMainWindow):
         self.t_touch.load(self.cfg)
         self.t_scrcpy.load(self.cfg)
         self.t_thermal.load(self.cfg)
+        dev = self.cfg["dev"]
+        self.act_dev.setChecked(bool(dev.get("enabled")))
+        self._dev_toggle(bool(dev.get("enabled")))
+        self.chk_errlog.setChecked(bool(dev.get("error_log")))
+        set_crash_log(bool(dev.get("error_log")))
         if self.tray:
             self.act_hud.setChecked(bool(self.cfg["hud"].get("enabled", True)))
         self._loading = False
@@ -3685,6 +3707,35 @@ class MainWindow(QMainWindow):
 
     def append_log(self, text):
         self.logbox.appendPlainText(text)
+        if not text.startswith("[fps]"):
+            self.statusBar().showMessage(text, 6000)
+
+    # ---------- desarrollo ----------
+    def _dev_toggle(self, on):
+        self.tabs.setTabVisible(self.dev_index, on)
+        if on:
+            self.tabs.setCurrentIndex(self.dev_index)
+        if not self._loading and bool(self.cfg["dev"].get("enabled")) != on:
+            self.cfg["dev"]["enabled"] = on
+            self.mark_dirty()
+
+    def _dev_errlog(self, on):
+        set_crash_log(on)
+        if not self._loading and bool(self.cfg["dev"].get("error_log")) != on:
+            self.cfg["dev"]["error_log"] = on
+            self.mark_dirty()
+        if on and not self._loading:
+            self.append_log(f"Errores en {CRASH_LOG}")
+
+    def _open_crash_log(self):
+        if not CRASH_LOG.exists():
+            QMessageBox.information(self, "error.log", f"Todavia no hay errores guardados.\n\n{CRASH_LOG}")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(CRASH_LOG)))
+
+    def _copy_log(self):
+        QGuiApplication.clipboard().setText(self.logbox.toPlainText())
+        self.statusBar().showMessage("Log copiado", 3000)
 
     def ensure_saved(self):
         if self.dirty:
@@ -4545,19 +4596,28 @@ CRASH_LOG = C.CONFIG_DIR / "error.log"
 _crash_file = None
 
 
-def _install_crash_log():
-    """Errores a CONFIG_DIR/error.log: los de Python (sin cerrar la app) y los cierres de golpe
-    (faulthandler: un fallo nativo, p. ej. en ctypes, no deja traceback normal)."""
+def set_crash_log(on):
+    """Modo desarrollo: errores de Python y cierres de golpe (faulthandler: un fallo nativo, p. ej. en
+    ctypes, no deja traceback normal) a CONFIG_DIR/error.log."""
     global _crash_file
     import faulthandler
-    import traceback
-    try:
-        C.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        _crash_file = open(CRASH_LOG, "a", encoding="utf-8", buffering=1)
-        _crash_file.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} kb2pad {C.APP_VERSION} =====\n")
-        faulthandler.enable(_crash_file, all_threads=True)
-    except OSError:
+    if on and _crash_file is None:
+        try:
+            C.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            _crash_file = open(CRASH_LOG, "a", encoding="utf-8", buffering=1)
+            _crash_file.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} kb2pad {C.APP_VERSION} =====\n")
+            faulthandler.enable(_crash_file, all_threads=True)
+        except OSError:
+            _crash_file = None
+    elif not on and _crash_file is not None:
+        faulthandler.disable()
+        _crash_file.close()
         _crash_file = None
+
+
+def _install_crash_log():
+    """Siempre: un error de Python no cierra la app (PyQt llama al hook y sigue); sale en el log."""
+    import traceback
 
     def hook(etype, value, tb):
         text = "".join(traceback.format_exception(etype, value, tb))
@@ -4566,7 +4626,8 @@ def _install_crash_log():
             _crash_file.write(text)
         win = next((w for w in QApplication.topLevelWidgets() if isinstance(w, MainWindow)), None)
         if win is not None:
-            win.append_log(f"[error] {etype.__name__}: {value} (detalle en {CRASH_LOG})")
+            win.append_log(f"[error] {etype.__name__}: {value}" + (f" (detalle en {CRASH_LOG})" if _crash_file
+                                                                   else " (activa error.log en Desarrollo)"))
     sys.excepthook = hook                      # PyQt llama al hook y sigue, en vez de cerrar la app
 
 

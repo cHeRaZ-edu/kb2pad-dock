@@ -266,7 +266,7 @@ En el HUD, el renglon **LSFG** muestra el multiplicador activo y los FPS estimad
 (*VIDEO* × multiplicador, ej. `LSFG x2 → ~60 fps`); dice *apagado* si scrcpy abrio sin lsfg-vk. Es un
 estimado: lsfg-vk no reporta cuantos cuadros genera.
 
-## Filtros de imagen (experimental, Linux)
+## Filtros de imagen (experimental)
 
 Nitidez y color sobre la imagen del juego con [vkBasalt](https://github.com/DadSchoorse/vkBasalt), una
 capa de Vulkan como lsfg-vk. Funciona junto con la generación de cuadros. En **Juego (scrcpy) → Filtros
@@ -440,6 +440,19 @@ Lo que más calienta el celular es el juego: bajar sus FPS en sus ajustes ayuda 
 calidad del video.
 
 ![Pestaña Temperatura y HUD](docs/img/linux-temperatura.png)
+
+## Modo desarrollo
+
+El log completo no se muestra todo el tiempo. Los mensajes importantes salen unos segundos en la
+barra de abajo. Para depurar, activa **Archivo → Modo desarrollo**. Aparece la pestaña **Desarrollo**
+con:
+
+- el log completo, y botones para copiarlo o limpiarlo;
+- *Mostrar teclas en el log*, que registra cada tecla y su botón;
+- *Guardar errores en error.log*, que guarda los errores de Python y los cierres de golpe en
+  `~/.config/kb2pad/error.log` (o `%APPDATA%\kb2pad\error.log` en Windows).
+
+Haya o no modo desarrollo, un error de Python ya no cierra la app: sale en el log y en la barra.
 
 ## Notas
 

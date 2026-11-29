@@ -361,6 +361,10 @@ DEFAULT_CONFIG = {
         "notify": True,                     # notificaciones del sistema (solo critico y peligro)
         "tray_icon": True,                  # segundo icono en la bandeja con la temperatura
     },
+    "dev": {                                # opciones de desarrollo (pestaña Desarrollo)
+        "enabled": False,                   # mostrar la pestaña Desarrollo (log completo)
+        "error_log": False,                 # guardar errores y cierres de golpe en CONFIG_DIR/error.log
+    },
     "hud": {
         "enabled": True,                    # cuadro con temperatura/bateria/FPS encima del juego
         "corner": "tl",                     # tl tr bl br

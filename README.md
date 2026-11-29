@@ -232,6 +232,16 @@ configura en la pestaña **Toques en pantalla**:
   una zona libre de la pantalla en vez de mover el stick derecho.
 - La posición se elige con un click sobre una **captura del celular** (*Elegir en la pantalla...*).
   Cada botón puede limitarse a ciertos **modos**.
+- **Reconocer el icono** (experimental): un botón puede tocar solo si en su posición se ve cierto
+  icono. Sirve para botones que cambian, como guardar el arma, que con el arma guardada se vuelve
+  *saltar*. En *Capturar icono...* centras el cuadro amarillo en el icono, sin la letra del botón, así
+  que da igual si usas control Xbox o PlayStation. Mientras juegas, kb2pad revisa esa zona de la
+  ventana de scrcpy cada 60 ms. Al presionar, si el icono no se ve, no toca. Si el icono cambia
+  mientras sostienes, el dedo sigue abajo. *En vivo* muestra qué tanto se parece (1 = igual) para
+  ajustar el *parecido mínimo*.
+  - Linux: lee la ventana de scrcpy (X11/XWayland), así que el HUD encima no estorba. Si en Wayland
+    la captura sale negra, el log lo avisa.
+  - Windows: copia lo que está en pantalla; el HUD no debe tapar el botón.
 
 Los toques se conectan solos cuando el control y el juego están abiertos: kb2pad arranca un segundo
 `scrcpy-server` **solo de control** (sin video) con el mismo scrcpy que usas para el juego. Mientras
@@ -413,6 +423,7 @@ calidad del video.
 | `app.py` | La GUI (PyQt6). Es lo que abres. |
 | `core.py` | La lógica del mapeo: combos, radial, mouse-cámara. Es la misma en los dos sistemas. |
 | `touch.py` | Toques en pantalla: segundo scrcpy-server solo de control, botones táctiles y cámara por toque. |
+| `vision.py` | Reconocer iconos para los botones táctiles: captura de la ventana de scrcpy y comparación de plantillas. |
 | `engine.py` | El control virtual en Linux (`evdev` / `uinput`). |
 | `engine_win.py` | El control virtual en Windows (ViGEmBus + hooks de teclado y mouse). |
 | `config.py` | Valores por defecto, carga, guardado y validación del `config.json`. |

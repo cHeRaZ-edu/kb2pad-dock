@@ -232,6 +232,9 @@ class TouchButton:
         self.press = "hold" if self.radial or press not in PRESS_MODES else press
         self.radial_r = float(raw.get("radial_r", 0.12))
         self.modes = set(raw.get("modes") or [])      # vacio = todos los modos
+        self.index = index
+        # reconocer el icono: solo se presiona si la GUI dice que se ve (estado desconocido = se presiona)
+        self.vision = bool((raw.get("vision") or {}).get("on"))
 
     def in_mode(self, mode):
         return not self.modes or mode in self.modes
@@ -292,6 +295,8 @@ class TouchLayer:
         self.cam_want = False
         self.cam_pause_t = 0.0
         self.zoom = None             # {"a": [x, y] quieto, "b": dedo que se desliza, "last"}
+        self.vision = {}             # indice del boton -> se ve su icono (lo manda la GUI: "vis i 1|0|-")
+        self.vis_block = set()       # pids que se presionaron sin el icono: no tocan hasta soltar la tecla
         self.debug = False
         self._gen = 0
 
@@ -347,6 +352,16 @@ class TouchLayer:
         if self.want and self.cfg.enabled and self.client is None:
             self.connect()
 
+    def set_vision(self, index, ok):
+        """ok: True/False = se ve o no el icono; None = sin revisar (el boton funciona como siempre)."""
+        if ok is None:
+            self.vision.pop(index, None)
+        else:
+            self.vision[index] = ok
+
+    def _vision_ok(self, b):
+        return not b.vision or self.vision.get(b.index, True)
+
     def set_mode(self, mode):
         self.mode = mode
         self._update()
@@ -396,12 +411,26 @@ class TouchLayer:
             self.consumed |= t
         self.suppressed = frozenset(used | self.consumed_excl)
 
+        # reconocer el icono: se revisa solo al presionar. Si no se ve, ese toque no ocurre hasta soltar
+        # (aunque el icono aparezca mientras sostienes); si se ve, sigue aunque luego cambie (al guardar
+        # el arma el icono se vuelve "saltar" y el dedo no debe levantarse)
+        for b in self.cfg.buttons:
+            if b.vision and b.pid in active and b.pid not in self.trig_on and b.pid not in self.vis_block \
+                    and b.press != "tap_up" and not self._vision_ok(b):
+                self.vis_block.add(b.pid)
+                if self.debug:
+                    _log(f"[toque] {b.name}: no se ve su icono, no se toca")
+        self.vis_block &= active
         # tipo de presionado: de "tecla presionada" a "dedo abajo"
-        on, now = active, time.monotonic()
+        on, now = active - self.vis_block, time.monotonic()
         desired = set()
         for b in self.cfg.buttons:
             pid = b.pid
             rising, falling = pid in on and pid not in self.trig_on, pid not in on and pid in self.trig_on
+            if b.press == "tap_up" and falling and not self._vision_ok(b):
+                if self.debug:
+                    _log(f"[toque] {b.name}: no se ve su icono, no se toca")
+                continue
             if b.press == "hold":
                 if pid in on:
                     desired.add(pid)
@@ -557,6 +586,7 @@ class TouchLayer:
                 self.client = None
                 self.active, self.rad, self.rad_order, self.cam, self.zoom = set(), {}, [], None, None
                 self.trig_on, self.latched, self.taps = set(), set(), {}
+                self.vis_block = set()
                 self.suppressed = frozenset()
             return None
         c = self.client
@@ -684,6 +714,7 @@ class TouchLayer:
         self.consumed_excl.clear()
         self.combo_on.clear()
         self.active = set()
+        self.vis_block = set()
         self.trig_on = set()
         self.latched.clear()
         self.taps.clear()

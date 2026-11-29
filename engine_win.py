@@ -8,7 +8,7 @@ kb2pad engine para Windows - teclado + mouse -> control Xbox 360 virtual.
   mientras el mouse esta capturado, usa el movimiento del hook como respaldo.
 
 Lo lanza la GUI:  kb2pad.exe --engine --config <ruta> [--debug]
-Comandos por stdin: reload | debug on | debug off | touch on | touch off | quit
+Comandos por stdin: reload | debug on | debug off | touch on | touch off | vis <i> 1|0|- | quit
 """
 import argparse
 import ctypes
@@ -692,6 +692,10 @@ def main(argv=None):
                         mapper.touch.connect()
                     elif cmd == "touch off":
                         mapper.touch.disconnect()
+                    elif cmd.startswith("vis "):
+                        _, idx, val = (cmd.split() + ["", ""])[:3]
+                        if idx.isdigit():
+                            mapper.touch.set_vision(int(idx), None if val == "-" else val == "1")
 
             hooks.shield = mapper.enabled and not mapper.chat
             hooks.alt_hotkeys = mapper.cfg.alt_hotkeys if mapper.enabled else frozenset()

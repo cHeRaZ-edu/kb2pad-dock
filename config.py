@@ -596,13 +596,32 @@ TOUCH_PRESS = {                     # como responde un boton tactil a su tecla
 }
 
 
+VISION_TPL = 16 * 16                # pixeles de la plantilla de un icono (ver vision.py)
+
+
+def touch_vision(v=None):
+    """Reconocer el icono del boton: on, tamaño del icono (fraccion del alto), umbral, plantilla, proporcion
+    de la pantalla del celular cuando se capturo."""
+    v = v if isinstance(v, dict) else {}
+    tpl = v.get("tpl") if isinstance(v.get("tpl"), list) else []
+    try:
+        tpl = [max(0, min(255, int(x))) for x in tpl] if len(tpl) == VISION_TPL else []
+    except (TypeError, ValueError):
+        tpl = []
+    aspect = _num(v.get("aspect"), 0.0, 0.0, 10.0)
+    return {"on": bool(v.get("on")) and bool(tpl), "side": round(_num(v.get("side"), 0.07, 0.02, 0.3), 3),
+            "threshold": round(_num(v.get("threshold"), 0.75, 0.3, 0.99), 2), "tpl": tpl,
+            "aspect": round(aspect, 4) if aspect else None}
+
+
 def touch_button(name="", pos=(0.5, 0.5), inputs=(), radial=False, radial_r=0.12, modes=(), share=False,
-                 press="hold"):
+                 press="hold", vision=None):
     # share = la tecla toca la pantalla y ademas manda su boton del control (si no, gana el toque)
     return {"name": name, "pos": [round(float(pos[0]), 4), round(float(pos[1]), 4)],
             "inputs": [list(c) for c in inputs], "radial": bool(radial),
             "radial_r": float(radial_r), "modes": list(modes), "share": bool(share),
-            "press": "hold" if radial or press not in TOUCH_PRESS else press}
+            "press": "hold" if radial or press not in TOUCH_PRESS else press,
+            "vision": touch_vision(vision)}
 
 
 def touch_clashes(modes, b):
@@ -656,7 +675,7 @@ def _norm_touch(t):
         buttons.append(touch_button(str(b.get("name") or ""), _pos(b.get("pos"), [0.5, 0.5]), chords,
                                     bool(b.get("radial")), _num(b.get("radial_r"), 0.12, 0.02, 0.6),
                                     [str(m) for m in b.get("modes") or []], bool(b.get("share")),
-                                    str(b.get("press") or "hold")))
+                                    str(b.get("press") or "hold"), b.get("vision")))
     t["buttons"] = buttons
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 from PyQt6.QtCore import (QEvent, QLibraryInfo, QLocale, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF,
                           QSize, Qt, QTimer, QTranslator, QUrl, pyqtSignal)
 from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QKeySequence,
-                         QPainter, QPen, QPixmap)
+                         QImage, QPainter, QPen, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog,
     QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
@@ -35,6 +35,7 @@ import icons
 import platform_tools as PT
 import phoneinfo as PI
 import thermal as T
+import vision as V
 from keycodes import win_scan_to_code
 
 IS_WINDOWS = os.name == "nt"
@@ -2434,6 +2435,7 @@ class ScreenCanvas(QWidget):
         self.pix = None
         self.pos = None
         self.radius = None            # fraccion del alto (circulo alrededor del punto)
+        self.box = None               # fraccion del alto (cuadro del icono a reconocer)
         self.others = []              # [(nombre, (x, y))]
         self.setMinimumSize(640, 300)
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -2474,6 +2476,11 @@ class ScreenCanvas(QWidget):
                 p.setPen(QPen(QColor(80, 180, 255), 2, Qt.PenStyle.DashLine))
                 p.setBrush(QColor(80, 180, 255, 40))
                 p.drawEllipse(c, rr, rr)
+            if self.box:
+                bs = self.box * r.height()
+                p.setPen(QPen(QColor(255, 210, 60), 2))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(c.x() - bs / 2, c.y() - bs / 2, bs, bs))
             p.setPen(QPen(QColor(255, 70, 70), 3))
             p.setBrush(QColor(255, 70, 70, 90))
             p.drawEllipse(c, 14, 14)
@@ -2504,7 +2511,7 @@ class ScreenPickDialog(QDialog):
     """Elegir un punto sobre una captura de la pantalla del celular (adb screencap)."""
     shot_cache = None                 # la ultima captura (se comparte entre dialogos)
 
-    def __init__(self, sc, pos, title="Posicion en la pantalla", radius=None, others=(), parent=None):
+    def __init__(self, sc, pos, title="Posicion en la pantalla", radius=None, others=(), parent=None, box=None):
         super().__init__(parent)
         self.sc = sc
         self.setWindowTitle(title)
@@ -2516,6 +2523,7 @@ class ScreenPickDialog(QDialog):
         self.canvas.pos = tuple(pos) if pos else None
         self.canvas.radius = radius
         self.canvas.others = list(others)
+        self.canvas.box = box
         self.canvas.pix = ScreenPickDialog.shot_cache
         lay.addWidget(self.canvas, 1)
         row = QHBoxLayout()
@@ -2530,6 +2538,15 @@ class ScreenPickDialog(QDialog):
         row.addWidget(QLabel("Y:"))
         self.sy = _dspin(0, 1, 0.005, 4)
         row.addWidget(self.sy)
+        self.sbox = None
+        if box is not None:
+            row.addWidget(QLabel("Icono:"))
+            self.sbox = _dspin(0.02, 0.3, 0.005, 3)
+            self.sbox.setValue(box)
+            self.sbox.setToolTip("Lado del cuadro amarillo (fraccion del alto de la pantalla): solo el icono, "
+                                 "sin la letra del boton de abajo")
+            self.sbox.valueChanged.connect(self._spin)
+            row.addWidget(self.sbox)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -2549,7 +2566,12 @@ class ScreenPickDialog(QDialog):
 
     def _spin(self, *_):
         self.canvas.pos = (round(self.sx.value(), 4), round(self.sy.value(), 4))
+        if self.sbox is not None:
+            self.canvas.box = self.sbox.value()
         self.canvas.update()
+
+    def box_value(self):
+        return round(self.sbox.value(), 3) if self.sbox is not None else None
 
     def value(self):
         return [round(self.sx.value(), 4), round(self.sy.value(), 4)]
@@ -2587,8 +2609,10 @@ def _pos_text(pos):
 
 
 class TouchButtonDialog(QDialog):
-    def __init__(self, b, sc, modes, others=(), parent=None):
+    def __init__(self, b, sc, modes, others=(), parent=None, scorer=None):
         super().__init__(parent)
+        self.vis = C.touch_vision(b.get("vision"))
+        self.scorer = scorer          # (pos, lado, plantilla, proporcion) -> puntaje en vivo o None
         self.setWindowTitle("Boton tactil")
         self.setMinimumWidth(560)
         self.sc = sc
@@ -2674,6 +2698,44 @@ class TouchButtonDialog(QDialog):
                                             "y ademas manda su boton (ej. Shift: guardar el arma y correr). "
                                             "Desmarcado = solo el toque."))
 
+        box = QVBoxLayout()
+        self.vis_on = QCheckBox("Solo tocar si en su posicion se ve este icono (experimental)")
+        box.addWidget(self.vis_on)
+        row = QHBoxLayout()
+        self.vis_preview = QLabel()
+        self.vis_preview.setFixedSize(64, 64)
+        self.vis_preview.setStyleSheet("background: #15171c; border: 1px solid #444;")
+        self.vis_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.vis_preview)
+        col = QVBoxLayout()
+        btn = QPushButton("Capturar icono...")
+        btn.clicked.connect(self.capture_icon)
+        col.addWidget(btn)
+        line = QHBoxLayout()
+        line.addWidget(QLabel("Parecido minimo:"))
+        self.vis_thr = _dspin(0.3, 0.99, 0.01, 2)
+        self.vis_thr.setValue(self.vis["threshold"])
+        line.addWidget(self.vis_thr)
+        line.addStretch()
+        col.addLayout(line)
+        self.vis_live = QLabel()
+        col.addWidget(self.vis_live)
+        row.addLayout(col, 1)
+        box.addLayout(row)
+        form.addRow("Reconocer:", box)
+        form.addRow("", BindingDialog._hint(
+            "Para botones que cambian segun la situacion (ej. guardar el arma, que con el arma guardada se "
+            "vuelve saltar): captura el icono correcto y el toque solo ocurre si al presionar se ve ese icono. "
+            "Recorta solo el icono, sin la letra del boton (asi no importa si usas control Xbox o PlayStation). "
+            "'En vivo' muestra que tanto se parece ahorita en la ventana del juego (1 = igual)."))
+        self.vis_on.setChecked(self.vis["on"])
+        self.vis_on.toggled.connect(self._vis_sync)
+        self._vis_sync()
+        self.vis_timer = QTimer(self)
+        self.vis_timer.setInterval(250)
+        self.vis_timer.timeout.connect(self._vis_tick)
+        self.vis_timer.start()
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
@@ -2696,10 +2758,58 @@ class TouchButtonDialog(QDialog):
             self.inputs.takeItem(self.inputs.row(it))
 
     def pick(self):
-        dlg = ScreenPickDialog(self.sc, self.pos, "Posicion del boton", others=self.others, parent=self)
+        dlg = ScreenPickDialog(self.sc, self.pos, "Posicion del boton", others=self.others, parent=self,
+                               box=self.vis["side"] if self.vis["tpl"] else None)
         if dlg.exec():
             self.pos = dlg.value()
             self.lbl_pos.setText(_pos_text(self.pos))
+            if self.vis["tpl"]:
+                self.vis_live.setText("Moviste el boton: vuelve a capturar el icono")
+
+    # --- reconocer el icono
+    def capture_icon(self):
+        dlg = ScreenPickDialog(self.sc, self.pos, "Icono del boton: centra el cuadro amarillo en el icono",
+                               others=self.others, parent=self, box=self.vis["side"])
+        if not dlg.exec():
+            return
+        pix = ScreenPickDialog.shot_cache
+        if pix is None:
+            QMessageBox.warning(self, "Icono", "No hay captura del celular.")
+            return
+        img = pix.toImage()
+        if img.width() < img.height():
+            QMessageBox.warning(self, "Icono", "La captura esta en vertical: gira el juego y vuelve a capturar.")
+            return
+        self.pos = dlg.value()
+        self.lbl_pos.setText(_pos_text(self.pos))
+        self.vis["side"] = dlg.box_value()
+        self.vis["tpl"] = V.template_from_shot(img, self.pos, self.vis["side"])
+        self.vis["aspect"] = round(img.width() / img.height(), 4)
+        self.vis_on.setChecked(True)
+        self._vis_sync()
+
+    def _vis_sync(self, *_):
+        tpl = self.vis["tpl"]
+        if tpl:
+            img = QImage(bytes(tpl), V.TPL, V.TPL, V.TPL, QImage.Format.Format_Grayscale8)
+            self.vis_preview.setPixmap(QPixmap.fromImage(img.scaled(
+                64, 64, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)))
+        else:
+            self.vis_preview.setText("sin\nicono")
+        self.vis_thr.setEnabled(self.vis_on.isChecked())
+        if not tpl and self.vis_on.isChecked():
+            self.vis_live.setText("Captura el icono primero")
+
+    def _vis_tick(self):
+        if not self.vis["tpl"] or not self.isVisible():
+            return
+        score = self.scorer(self.pos, self.vis["side"], self.vis["tpl"], self.vis["aspect"]) if self.scorer else None
+        if score is None:
+            self.vis_live.setText("En vivo: abre el juego para ver el parecido")
+            return
+        ok = score >= self.vis_thr.value()
+        self.vis_live.setText(f"En vivo: {score:.2f}  →  {'si se ve' if ok else 'no se ve'}")
+        self.vis_live.setStyleSheet(f"color: {'#3fbf3f' if ok else '#ff9a3c'};")
 
     def _accept(self):
         if not self.inputs.count():
@@ -2728,17 +2838,19 @@ class TouchButtonDialog(QDialog):
         chords = [self.inputs.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.inputs.count())]
         modes = [self.modes.item(i).text() for i in range(self.modes.count())
                  if self.modes.item(i).checkState() == Qt.CheckState.Checked]
+        vis = dict(self.vis, on=self.vis_on.isChecked(), threshold=round(self.vis_thr.value(), 2))
         return C.touch_button(self.name.text().strip(), self.pos, chords, self.radial.isChecked(),
                               round(self.radial_r.value(), 3), modes, self.share.isChecked(),
-                              self.press.currentData())
+                              self.press.currentData(), vis)
 
 
 class TouchTab(QWidget):
     """Toques en la pantalla del celular: botones tactiles, radial tactil y mouse-camara por toque."""
     changed = pyqtSignal()
 
-    def __init__(self, sc_provider, modes_provider, parent=None):
+    def __init__(self, sc_provider, modes_provider, parent=None, scorer=None):
         super().__init__(parent)
+        self.scorer = scorer
         self.sc_provider = sc_provider
         self.modes_provider = modes_provider
         self.buttons = []
@@ -2901,6 +3013,8 @@ class TouchTab(QWidget):
             kind = f"Radial (alcance {b.get('radial_r', 0.12):.2f})" if b.get("radial") else press
             if b.get("share"):
                 kind += " + control"
+            if (b.get("vision") or {}).get("on"):
+                kind += " + icono"
             cells = [b.get("name") or f"Toque {r + 1}", C.touch_inputs_label(b.get("inputs") or []),
                      _pos_text(b["pos"]), kind, ", ".join(b.get("modes") or []) or "Todos"]
             for c, text in enumerate(cells):
@@ -2919,7 +3033,8 @@ class TouchTab(QWidget):
         return out
 
     def _dialog(self, b, skip=-1):
-        return TouchButtonDialog(b, self.sc_provider(), self.modes_provider(), self._others(skip), self)
+        return TouchButtonDialog(b, self.sc_provider(), self.modes_provider(), self._others(skip), self,
+                                 scorer=self.scorer)
 
     def add(self):
         dlg = self._dialog(C.touch_button())
@@ -3032,7 +3147,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.t_bind, "Botones")
         self.tabs.addTab(scrolled(self.t_sticks), "Sticks y teclas especiales")
         self.tabs.addTab(scrolled(self.t_mouse), "Mouse y radial")
-        self.t_touch = TouchTab(lambda: self.t_scrcpy.values(), lambda: self.t_bind.modes)
+        self.t_touch = TouchTab(lambda: self.t_scrcpy.values(), lambda: self.t_bind.modes,
+                                scorer=self._vision_score)
         self.tabs.addTab(scrolled(self.t_touch), "Toques en pantalla")
         self.tabs.addTab(scrolled(self.t_scrcpy), "Juego (scrcpy)")
         self.t_thermal = ThermalTab()
@@ -3087,6 +3203,8 @@ class MainWindow(QMainWindow):
 
         # --- procesos
         self.engine = QProcess(self)
+        self.vision = V.VisionWatcher(self._vision_wid, self._vision_send, self.append_log, self)
+        self._vision_find_t = 0.0
         self.engine.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.engine.readyReadStandardOutput.connect(
             lambda: self._read_proc(self.engine, "control"))
@@ -3264,6 +3382,7 @@ class MainWindow(QMainWindow):
             self.append_log(f"Aviso: {w}")
         if self.engine_running():
             self.engine.write(b"reload\n")
+        self._vision_sync()
         if warnings and not quiet:
             QMessageBox.information(self, "Guardado con avisos", "\n".join(f"- {w}" for w in warnings))
         return True
@@ -3410,6 +3529,7 @@ class MainWindow(QMainWindow):
     def _engine_finished(self, code, _status):
         self.append_log(f"[control] termino (codigo {code})")
         self._set_mouselook(False)
+        self.vision.stop()
         self._connected, self._paused, self._chat = False, False, False
         self._game_focused = False
         self._update_tray()
@@ -3620,6 +3740,36 @@ class MainWindow(QMainWindow):
         (asi adb ya corre como tu usuario aunque el motor use pkexec)."""
         if self.engine_running() and (not on or self.game_running()):
             self.engine.write(b"touch on\n" if on else b"touch off\n")
+        self._vision_sync()
+
+    # ---------- reconocer iconos (botones tactiles)
+    def _vision_send(self, line):
+        if self.engine_running():
+            self.engine.write(line.encode() + b"\n")
+
+    def _vision_wid(self):
+        """Ventana de scrcpy (se busca a lo mucho una vez por segundo)."""
+        if not self.game_running():
+            return None
+        now = time.monotonic()
+        if self.geo_wid is None and now - self._vision_find_t > 1.0:
+            self._vision_find_t = now
+            self.geo_wid = self._find_game_window()
+        return self.geo_wid
+
+    def _vision_sync(self):
+        """Arranca/para la revision de iconos segun la config guardada, el control y el juego."""
+        if not hasattr(self, "vision"):
+            return
+        self.vision.stop()
+        self.vision.configure(copy.deepcopy(self.cfg))
+        if self.engine_running() and self.game_running():
+            self.vision.start()
+
+    def _vision_score(self, pos, side, tpl, aspect):
+        if not self.game_running():
+            return None
+        return self.vision.score_at(pos, side, tpl, aspect)
 
     def _on_game_started(self):
         sc = self.cfg["scrcpy"]

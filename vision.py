@@ -64,27 +64,76 @@ def _prep(tpl):
     return [v / norm for v in t] if norm > 1e-6 else None
 
 
-def best_score(tplp, grid):
-    """Mejor NCC de la plantilla (ya preparada) dentro de la rejilla GRID x GRID. -1..1"""
-    if not tplp:
-        return 0.0
+STABLE = 18                 # varias capturas: un pixel es "del icono" si cambia menos de esto entre ellas
+MAX_TPLS = 4
+
+
+def icon_mask(tpls):
+    """Con 2+ capturas del mismo icono en fondos distintos: indices de los pixeles que casi no cambian
+    (el icono). El fondo cambia de una captura a otra y se ignora al comparar."""
+    if len(tpls) < 2:
+        return None
     n = TPL * TPL
+    spread = []
+    for i in range(n):
+        vals = [t[i] for t in tpls]
+        m = sum(vals) / len(vals)
+        spread.append(math.sqrt(sum((v - m) ** 2 for v in vals) / len(vals)))
+    order = sorted(range(n), key=spread.__getitem__)
+    keep = [i for i in order if spread[i] <= STABLE]
+    lo, hi = int(n * 0.15), int(n * 0.70)          # ni casi nada ni casi todo
+    if len(keep) < lo:
+        keep = order[:lo]
+    elif len(keep) > hi:
+        keep = order[:hi]
+    return sorted(keep)
+
+
+def matchers(tpls):
+    """Comparadores para un boton: cada captura completa y, con 2+ capturas, el promedio solo en los
+    pixeles del icono (mascara). Gana el que mejor coincida."""
+    tpls = [t for t in tpls if t and len(t) == TPL * TPL][:MAX_TPLS]
+    out = [(None, p) for p in (_prep(t) for t in tpls) if p]
+    idx = icon_mask(tpls)
+    if idx:
+        mean = [sum(t[i] for t in tpls) / len(tpls) for i in idx]
+        p = _prep(mean)
+        if p:
+            out.insert(0, (idx, p))
+    return out
+
+
+def best_score(ms, grid):
+    """Mejor NCC (-1..1) de los comparadores dentro de la rejilla GRID x GRID.
+    ms: lista de matchers() (o una plantilla ya preparada, por compatibilidad)."""
+    if ms and not isinstance(ms[0], tuple):
+        ms = [(None, ms)]
+    if not ms:
+        return 0.0
     best = -1.0
     rows = [grid[y * GRID:(y + 1) * GRID] for y in range(GRID)]
     for dy in range(2 * MARGIN + 1):
         block = rows[dy:dy + TPL]
         for dx in range(2 * MARGIN + 1):
-            p = []
+            full = []
             for r in block:
-                p.extend(r[dx:dx + TPL])
-            s = sum(p)
-            var = sum(map(operator.mul, p, p)) - s * s / n
-            if var < 1e-3:
-                continue                       # zona lisa: no se parece a nada
-            score = sum(map(operator.mul, tplp, p)) / math.sqrt(var)
-            if score > best:
-                best = score
+                full.extend(r[dx:dx + TPL])
+            for idx, tp in ms:
+                p = full if idx is None else [full[i] for i in idx]
+                n = len(p)
+                s = sum(p)
+                var = sum(map(operator.mul, p, p)) - s * s / n
+                if var < 1e-3:
+                    continue                   # zona lisa: no se parece a nada
+                score = sum(map(operator.mul, tp, p)) / math.sqrt(var)
+                if score > best:
+                    best = score
     return max(best, -1.0)
+
+
+def vision_tpls(v):
+    """Todas las capturas de un boton (la principal + las extra)."""
+    return [t for t in [v.get("tpl")] + list(v.get("extra") or []) if t and len(t) == TPL * TPL]
 
 
 def content_rect(win_w, win_h, aspect):
@@ -288,7 +337,7 @@ class VisionWatcher(QObject):
         self._warned = set()
 
     def configure(self, cfg):
-        self.items = [(i, b, _prep(b["vision"]["tpl"])) for i, b in vision_buttons(cfg)]
+        self.items = [(i, b, matchers(vision_tpls(b["vision"]))) for i, b in vision_buttons(cfg)]
         self.state, self.scores = {}, {}
         valid = {i for i, _b, _t in self.items}
         for i in range(len((cfg.get("touch") or {}).get("buttons") or [])):
@@ -314,8 +363,8 @@ class VisionWatcher(QObject):
             self.send(f"vis {i} -")
         self.state, self.scores = {}, {}
 
-    def score_at(self, pos, side, tpl, aspect):
-        """Puntaje en vivo de una plantilla (para el dialogo del boton). None si no hay ventana/captura."""
+    def score_at(self, pos, side, tpls, aspect):
+        """Puntaje en vivo de las capturas (para el dialogo del boton). None si no hay ventana/captura."""
         if self.cap is None:
             if self.cap_err:
                 return None
@@ -327,7 +376,7 @@ class VisionWatcher(QObject):
             return None
         grid = self._grid(wid, pos, side, aspect)
         try:
-            return None if grid is None else best_score(_prep(tpl), grid)
+            return None if grid is None else best_score(matchers(tpls), grid)
         except Exception:                       # plantilla vieja o rara
             return None
 

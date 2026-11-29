@@ -2870,9 +2870,21 @@ class TouchButtonDialog(QDialog):
         self.vis_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(self.vis_preview)
         col = QVBoxLayout()
+        line = QHBoxLayout()
         btn = QPushButton("Capturar icono...")
         btn.clicked.connect(self.capture_icon)
-        col.addWidget(btn)
+        line.addWidget(btn)
+        self.btn_more = QPushButton("Agregar otra captura...")
+        self.btn_more.setToolTip("El mismo icono, en el mismo lugar, pero con otro fondo detras")
+        self.btn_more.clicked.connect(self.capture_more)
+        line.addWidget(self.btn_more)
+        self.btn_clear_more = QPushButton("Quitar extras")
+        self.btn_clear_more.clicked.connect(self.clear_more)
+        line.addWidget(self.btn_clear_more)
+        line.addStretch()
+        col.addLayout(line)
+        self.vis_count = QLabel()
+        col.addWidget(self.vis_count)
         line = QHBoxLayout()
         line.addWidget(QLabel("Parecido minimo:"))
         self.vis_thr = _dspin(0.3, 0.99, 0.01, 2)
@@ -2889,7 +2901,11 @@ class TouchButtonDialog(QDialog):
             "Para botones que cambian segun la situacion (ej. guardar el arma, que con el arma guardada se "
             "vuelve saltar): captura el icono correcto y el toque solo ocurre si al presionar se ve ese icono. "
             "Recorta solo el icono, sin la letra del boton (asi no importa si usas control Xbox o PlayStation). "
-            "'En vivo' muestra que tanto se parece ahorita en la ventana del juego (1 = igual)."))
+            "'En vivo' muestra que tanto se parece ahorita en la ventana del juego (1 = igual).\n"
+            "Recomendado: captura el mismo icono 2 o 3 veces con fondos distintos detras (desierto, pasto, "
+            "agua o cueva) con 'Agregar otra captura'. kb2pad compara solo los pixeles que no cambian entre "
+            "capturas (el icono) y el fondo deja de importar: con una sola captura un fondo muy distinto (pasto "
+            "azul) puede bajar el parecido a 0.4-0.5. Captura siempre el mismo estado (ej. arma desenvainada)."))
         self.vis_on.setChecked(self.vis["on"])
         self.vis_on.toggled.connect(self._vis_sync)
         self._vis_sync()
@@ -2946,8 +2962,44 @@ class TouchButtonDialog(QDialog):
         self.lbl_pos.setText(_pos_text(self.pos))
         self.vis["side"] = dlg.box_value()
         self.vis["tpl"] = V.template_from_shot(img, self.pos, self.vis["side"])
+        self.vis["extra"] = []                 # otra posicion o tamaño: las capturas extra ya no cuadran
         self.vis["aspect"] = round(img.width() / img.height(), 4)
         self.vis_on.setChecked(True)
+        self._vis_sync()
+
+    def capture_more(self):
+        """Otra captura del mismo icono (misma posicion y tamaño) con otro fondo detras."""
+        if not self.vis["tpl"]:
+            return
+        dlg = ScreenPickDialog(self.sc, self.pos, "Otra captura: el mismo icono con otro fondo (la posicion no "
+                                                  "cambia)", others=self.others, parent=self, box=self.vis["side"])
+        old = ScreenPickDialog.shot_cache
+        dlg.canvas.pix = None                  # siempre una captura nueva del celular
+        QTimer.singleShot(0, dlg.capture)
+        for w in (dlg.sx, dlg.sy, dlg.sbox):
+            w.setEnabled(False)
+        dlg.canvas.setEnabled(False)
+        if not dlg.exec():
+            return
+        pix = ScreenPickDialog.shot_cache
+        if pix is old:
+            QMessageBox.warning(self, "Icono", "Espera a que aparezca la captura nueva antes de aceptar.")
+            return
+        img = pix.toImage() if pix is not None else None
+        if img is None or img.width() < img.height():
+            QMessageBox.warning(self, "Icono", "No hay captura en horizontal del celular.")
+            return
+        if self.vis["aspect"] and abs(img.width() / img.height() - self.vis["aspect"]) > 0.02:
+            QMessageBox.warning(self, "Icono", "Esta captura tiene otra resolucion que la primera: vuelve a "
+                                               "capturar el icono desde cero.")
+            return
+        extra = self.vis.setdefault("extra", [])
+        extra.append(V.template_from_shot(img, self.pos, self.vis["side"]))
+        del extra[:-3]                         # maximo 4 capturas en total
+        self._vis_sync()
+
+    def clear_more(self):
+        self.vis["extra"] = []
         self._vis_sync()
 
     def _vis_sync(self, *_):
@@ -2958,6 +3010,11 @@ class TouchButtonDialog(QDialog):
                 64, 64, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)))
         else:
             self.vis_preview.setText("sin\nicono")
+        n = len(V.vision_tpls(self.vis))
+        self.vis_count.setText("" if not tpl else f"{n} captura(s)" + (
+            " · el fondo se ignora" if n > 1 else " · recomendado: agrega 1 o 2 con otro fondo"))
+        self.btn_more.setEnabled(bool(tpl) and n < V.MAX_TPLS)
+        self.btn_clear_more.setEnabled(n > 1)
         self.vis_thr.setEnabled(self.vis_on.isChecked())
         if not tpl and self.vis_on.isChecked():
             self.vis_live.setText("Captura el icono primero")
@@ -2965,7 +3022,8 @@ class TouchButtonDialog(QDialog):
     def _vis_tick(self):
         if not self.vis["tpl"] or not self.isVisible():
             return
-        score = self.scorer(self.pos, self.vis["side"], self.vis["tpl"], self.vis["aspect"]) if self.scorer else None
+        score = self.scorer(self.pos, self.vis["side"], V.vision_tpls(self.vis), self.vis["aspect"]) \
+            if self.scorer else None
         if score is None:
             self.vis_live.setText("En vivo: abre el juego para ver el parecido")
             return
@@ -3176,7 +3234,8 @@ class TouchTab(QWidget):
             if b.get("share"):
                 kind += " + control"
             if (b.get("vision") or {}).get("on"):
-                kind += " + icono"
+                n = 1 + len(b["vision"].get("extra") or [])
+                kind += " + icono" + (f" ({n} capturas)" if n > 1 else "")
             cells = [b.get("name") or f"Toque {r + 1}", C.touch_inputs_label(b.get("inputs") or []),
                      _pos_text(b["pos"]), kind, ", ".join(b.get("modes") or []) or "Todos"]
             for c, text in enumerate(cells):
@@ -4007,10 +4066,10 @@ class MainWindow(QMainWindow):
         if self.engine_running() and self.game_running():
             self.vision.start()
 
-    def _vision_score(self, pos, side, tpl, aspect):
+    def _vision_score(self, pos, side, tpls, aspect):
         if not self.game_running():
             return None
-        return self.vision.score_at(pos, side, tpl, aspect)
+        return self.vision.score_at(pos, side, tpls, aspect)
 
     def _on_game_started(self):
         sc = self.cfg["scrcpy"]

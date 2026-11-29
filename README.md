@@ -239,6 +239,9 @@ configura en la pestaña **Toques en pantalla**:
   ventana de scrcpy cada 60 ms. Al presionar, si el icono no se ve, no toca. Si el icono cambia
   mientras sostienes, el dedo sigue abajo. *En vivo* muestra qué tanto se parece (1 = igual) para
   ajustar el *parecido mínimo*.
+  **Recomendado:** con *Agregar otra captura*, guarda el mismo ícono 2 o 3 veces con otro fondo detrás
+  (desierto, pasto, cueva). Así kb2pad compara solo los pixeles que no cambian, que son el ícono, y el
+  fondo deja de importar. Con una sola captura, un fondo muy distinto puede bajar el parecido a 0.4–0.5.
   - Linux: lee la ventana de scrcpy (X11/XWayland), así que el HUD encima no estorba. Si en Wayland
     la captura sale negra, el log lo avisa.
   - Windows: copia lo que está en pantalla; el HUD no debe tapar el botón.

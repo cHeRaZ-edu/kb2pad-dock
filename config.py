@@ -627,9 +627,16 @@ def touch_vision(v=None):
     except (TypeError, ValueError):
         tpl = []
     aspect = _num(v.get("aspect"), 0.0, 0.0, 10.0)
+    extra = []                              # mas capturas del mismo icono en otros fondos (max 3)
+    for t in v.get("extra") or []:
+        try:
+            if tpl and isinstance(t, list) and len(t) == VISION_TPL:
+                extra.append([max(0, min(255, int(x))) for x in t])
+        except (TypeError, ValueError):
+            pass
     return {"on": bool(v.get("on")) and bool(tpl), "side": round(_num(v.get("side"), 0.07, 0.02, 0.3), 3),
             "threshold": round(_num(v.get("threshold"), 0.75, 0.3, 0.99), 2), "tpl": tpl,
-            "aspect": round(aspect, 4) if aspect else None}
+            "extra": extra[:3], "aspect": round(aspect, 4) if aspect else None}
 
 
 def touch_button(name="", pos=(0.5, 0.5), inputs=(), radial=False, radial_r=0.12, modes=(), share=False,

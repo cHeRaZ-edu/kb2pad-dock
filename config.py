@@ -1193,6 +1193,7 @@ def reshade_apply(sc):
         text = _ini_set(text, "GENERAL", "PresetPath", ".\\" + RESHADE_PRESET)
         key = sc.get("filter_toggle_key") if sc.get("filter_toggle_key") in VK_CODES else "End"
         text = _ini_set(text, "INPUT", "KeyEffects", f"{VK_CODES[key]},0,0,0")
+        text = _ini_set(text, "OVERLAY", "TutorialProgress", "4")      # sin el tutorial de bienvenida
         ini.write_text(text)
         if not st["active"]:
             (d / RESHADE_OFF).replace(d / RESHADE_DLL)

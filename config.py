@@ -323,7 +323,7 @@ DEFAULT_CONFIG = {
         "filter_vibrance_amount": 0.35,
         "filter_deband": False,             # quita escalones en cielos y degradados (agrega grano fino)
         "filter_smaa": False,               # suaviza bordes dentados
-        "filter_toggle_key": "Home",        # tecla para prender/apagar los filtros en el juego
+        "filter_toggle_key": "End",         # tecla para prender/apagar los filtros en el juego (pasa el escudo)
         "filter_shaders": "",               # carpeta con Vibrance.fx ("" = buscarla sola)
         "extra_args": "",
         "max_size": 0,                      # lado mayor del video en px (0 = resolucion original)
@@ -585,6 +585,8 @@ def normalize(data):
     out["modes"] = modes
     out["version"] = CONFIG_VERSION
     sc = out["scrcpy"]
+    if sc.get("filter_toggle_key") not in FILTER_KEYS:       # F12 es la pausa de kb2pad: ya no se ofrece
+        sc["filter_toggle_key"] = "End"
     if sc.get("rotate_fit") not in ROTATE_FIT:
         sc["rotate_fit"] = "screen"
     _norm_hud(out["hud"])
@@ -962,7 +964,18 @@ def lsfg_active(sc, version=None):
 # ================================================================ filtros de imagen (vkBasalt)
 VKB_DIR = CONFIG_DIR / "vkbasalt"
 VKB_CONF = VKB_DIR / "vkBasalt.conf"
-FILTER_KEYS = ("Home", "End", "Insert", "Pause", "Scroll_Lock", "F12")
+FILTER_KEYS = ("End", "Home", "Insert", "Pause", "Scroll_Lock")
+FILTER_KEY_CODES = {"Home": "KEY_HOME", "End": "KEY_END", "Insert": "KEY_INSERT", "Pause": "KEY_PAUSE",
+                    "Scroll_Lock": "KEY_SCROLLLOCK"}
+
+
+def filter_pass_key(raw):
+    """Tecla para comparar los filtros: el escudo del teclado la deja pasar a scrcpy (si no, vkBasalt/ReShade
+    nunca la ven mientras juegas). '' si los filtros estan apagados."""
+    sc = (raw or {}).get("scrcpy") or {}
+    if not sc.get("filters"):
+        return ""
+    return FILTER_KEY_CODES.get(sc.get("filter_toggle_key") or "", "KEY_END")
 _LAYER_DIRS = ("/usr/share/vulkan/implicit_layer.d", "/etc/vulkan/implicit_layer.d",
                "/usr/local/share/vulkan/implicit_layer.d", "~/.local/share/vulkan/implicit_layer.d")
 _SHADER_ROOTS = ("~/reshade-shaders", "~/.local/share/reshade", "~/.config/vkBasalt", "/usr/share/reshade",
@@ -1063,7 +1076,7 @@ def write_vkbasalt_config(sc):
     effects = filter_effects(sc, vibrance=vib is not None)
     if not effects:
         return None, notes + ["no hay filtros que aplicar"]
-    key = sc.get("filter_toggle_key") if sc.get("filter_toggle_key") in FILTER_KEYS else "Home"
+    key = sc.get("filter_toggle_key") if sc.get("filter_toggle_key") in FILTER_KEYS else "End"
     sharp = _clamp(sc.get("filter_sharpness"), 0.5, 0.0, 1.0)
     head = [f"effects = {':'.join(effects)}", f"toggleKey = {key}", "enableOnLaunch = True",
             f"casSharpness = {sharp:.2f}", f"dlsSharpness = {sharp:.2f}",

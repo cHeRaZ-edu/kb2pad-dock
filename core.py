@@ -100,6 +100,9 @@ class EngineConfig:
         # atajos de kb2pad con Alt: no deben llegar a scrcpy (que tiene sus propios atajos con Alt)
         self.alt_hotkeys = frozenset(c for c in (self.chat_key, self.back_key, self.profile_key, self.cool_key,
                                                  *self.mode_hotkeys) if c)
+        # tecla para comparar los filtros (vkBasalt/ReShade): pasa el escudo del teclado hasta scrcpy
+        pk = C.filter_pass_key(raw)
+        self.pass_keys = frozenset((k(pk),)) if pk else frozenset()
         self.set_mode(mode if mode in self.mode_maps else self.start_mode)
 
     @staticmethod

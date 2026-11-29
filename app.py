@@ -1219,7 +1219,8 @@ class ScrcpyTab(QWidget):
         for k in C.FILTER_KEYS:
             self.f_key.addItem(k, k)
         row.addWidget(self.f_key)
-        row.addWidget(self._hint("prende y apaga los filtros en el juego para comparar (con el control detenido)"),
+        row.addWidget(self._hint("prende y apaga los filtros en el juego para comparar (pasa aunque el control "
+                                 "este activo)"),
                       1)
         form.addRow("Tecla para comparar:", row)
         row = QHBoxLayout()
@@ -3895,7 +3896,7 @@ class MainWindow(QMainWindow):
                 self.append_log(f"[filtros] {n}")
             if conf:
                 fx = C.filter_effects(sc, vibrance="sin color" not in " ".join(notes))
-                self.append_log(f"[filtros] {' + '.join(fx)} (tecla {sc.get('filter_toggle_key', 'Home')} "
+                self.append_log(f"[filtros] {' + '.join(fx)} (tecla {sc.get('filter_toggle_key', 'End')} "
                                 "para comparar)")
             else:
                 env.remove("ENABLE_VKBASALT")

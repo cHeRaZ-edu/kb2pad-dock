@@ -1357,7 +1357,7 @@ class ScrcpyTab(QWidget):
             for w in (self.lsfg_mult, self.lsfg_flow, self.lsfg_perf):
                 w.setEnabled(self.lsfg.isChecked())
             on = self.filters.isChecked()
-            for w in self._filter_widgets[1:]:
+            for w in self._filter_widgets[1:-2]:      # Revisar y Aplicar siempre (para ver que falta / apagar)
                 w.setEnabled(on)
             sharp = self.f_sharpen.currentData() != "off"
             self.f_sharpness.setEnabled(on and sharp)

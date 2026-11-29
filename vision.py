@@ -189,23 +189,36 @@ class WinCapture:
     """BitBlt de la pantalla en el area cliente de la ventana de scrcpy."""
 
     def __init__(self):
-        from ctypes import wintypes
-        self.wt = wintypes
-        self.u32, self.g32 = ctypes.windll.user32, ctypes.windll.gdi32
-        self.u32.GetDC.restype = wintypes.HDC
-        self.g32.CreateCompatibleDC.restype = wintypes.HDC
-        self.g32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
-        self.g32.SelectObject.restype = wintypes.HGDIOBJ
+        from ctypes import wintypes as W
+        self.wt = W
+        # sin argtypes, ctypes pasa los handles como int de 32 bits y en Windows de 64 bits se cortan
+        u, g = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32", use_last_error=True)
+        self.u32, self.g32 = u, g
+        u.GetDC.argtypes, u.GetDC.restype = [W.HWND], W.HDC
+        u.ReleaseDC.argtypes, u.ReleaseDC.restype = [W.HWND, W.HDC], ctypes.c_int
+        u.GetClientRect.argtypes, u.GetClientRect.restype = [W.HWND, ctypes.POINTER(W.RECT)], W.BOOL
+        u.ClientToScreen.argtypes, u.ClientToScreen.restype = [W.HWND, ctypes.POINTER(W.POINT)], W.BOOL
+        g.CreateCompatibleDC.argtypes, g.CreateCompatibleDC.restype = [W.HDC], W.HDC
+        g.CreateCompatibleBitmap.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int]
+        g.CreateCompatibleBitmap.restype = W.HBITMAP
+        g.SelectObject.argtypes, g.SelectObject.restype = [W.HDC, W.HGDIOBJ], W.HGDIOBJ
+        g.BitBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC,
+                             ctypes.c_int, ctypes.c_int, W.DWORD]
+        g.BitBlt.restype = W.BOOL
+        g.GetDIBits.argtypes = [W.HDC, W.HBITMAP, W.UINT, W.UINT, ctypes.c_void_p, ctypes.c_void_p, W.UINT]
+        g.GetDIBits.restype = ctypes.c_int
+        g.DeleteObject.argtypes, g.DeleteObject.restype = [W.HGDIOBJ], W.BOOL
+        g.DeleteDC.argtypes, g.DeleteDC.restype = [W.HDC], W.BOOL
 
     def size(self, hwnd):
         r = self.wt.RECT()
-        if not self.u32.GetClientRect(self.wt.HWND(int(hwnd)), ctypes.byref(r)):
+        if not self.u32.GetClientRect(int(hwnd), ctypes.byref(r)):
             return None
         return r.right - r.left, r.bottom - r.top
 
     def grab(self, hwnd, x, y, w, h):
         pt = self.wt.POINT(x, y)
-        if not self.u32.ClientToScreen(self.wt.HWND(int(hwnd)), ctypes.byref(pt)):
+        if not self.u32.ClientToScreen(int(hwnd), ctypes.byref(pt)):
             return None
         u32, g32 = self.u32, self.g32
         sdc = u32.GetDC(None)
@@ -223,7 +236,7 @@ class WinCapture:
                             ("rest", ctypes.c_uint32 * 6)]
             bmi = BMI(ctypes.sizeof(BMI), w, -h, 1, 32, 0)
             buf = ctypes.create_string_buffer(w * h * 4)
-            if not g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bmi), 0):
+            if not g32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.addressof(bmi), 0):
                 return None
             return QImage(buf.raw, w, h, w * 4, QImage.Format.Format_RGB32).copy()
         finally:
@@ -313,9 +326,21 @@ class VisionWatcher(QObject):
         if not wid:
             return None
         grid = self._grid(wid, pos, side, aspect)
-        return None if grid is None else best_score(_prep(tpl), grid)
+        try:
+            return None if grid is None else best_score(_prep(tpl), grid)
+        except Exception:                       # plantilla vieja o rara
+            return None
 
     def _grid(self, wid, pos, side, aspect):
+        try:
+            return self._grid_raw(wid, pos, side, aspect)
+        except Exception as exc:               # una captura rota no debe cerrar kb2pad
+            if "grab" not in self._warned:
+                self._warned.add("grab")
+                self.log(f"[vision] error al capturar la ventana: {exc!r}")
+            return None
+
+    def _grid_raw(self, wid, pos, side, aspect):
         win = self.cap.size(wid)
         if not win or win[0] < 50 or win[1] < 50:
             return None

@@ -4541,6 +4541,35 @@ class MainWindow(QMainWindow):
         ev.accept()
 
 
+CRASH_LOG = C.CONFIG_DIR / "error.log"
+_crash_file = None
+
+
+def _install_crash_log():
+    """Errores a CONFIG_DIR/error.log: los de Python (sin cerrar la app) y los cierres de golpe
+    (faulthandler: un fallo nativo, p. ej. en ctypes, no deja traceback normal)."""
+    global _crash_file
+    import faulthandler
+    import traceback
+    try:
+        C.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        _crash_file = open(CRASH_LOG, "a", encoding="utf-8", buffering=1)
+        _crash_file.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} kb2pad {C.APP_VERSION} =====\n")
+        faulthandler.enable(_crash_file, all_threads=True)
+    except OSError:
+        _crash_file = None
+
+    def hook(etype, value, tb):
+        text = "".join(traceback.format_exception(etype, value, tb))
+        sys.__stderr__ and sys.__stderr__.write(text)
+        if _crash_file:
+            _crash_file.write(text)
+        win = next((w for w in QApplication.topLevelWidgets() if isinstance(w, MainWindow)), None)
+        if win is not None:
+            win.append_log(f"[error] {etype.__name__}: {value} (detalle en {CRASH_LOG})")
+    sys.excepthook = hook                      # PyQt llama al hook y sigue, en vez de cerrar la app
+
+
 def main():
     if "--hud" in sys.argv:                    # HUD sobre el juego (proceso aparte)
         import hud
@@ -4553,6 +4582,7 @@ def main():
         import engine
         sys.exit(engine.main(argv))
 
+    _install_crash_log()
     app = QApplication(sys.argv)
     app.setApplicationName(C.APP_NAME)
     app.setApplicationVersion(C.APP_VERSION)

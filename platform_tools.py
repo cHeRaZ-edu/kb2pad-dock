@@ -17,7 +17,7 @@ def run(cmd, timeout=5):
     """subprocess.run sin abrir consola en Windows. Regresa stdout+stderr ('' si fallo)."""
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                             creationflags=NO_WINDOW)
+                             creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
         return (res.stdout or "") + (res.stderr or "")
     except (OSError, subprocess.TimeoutExpired):
         return ""

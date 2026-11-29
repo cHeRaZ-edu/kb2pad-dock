@@ -60,7 +60,10 @@ def _log(msg):
 
 def _run(cmd, timeout=10):
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        # stdin=DEVNULL: si no, adb hereda la tuberia de comandos del motor (en Windows "adb shell" se pone a
+        # leerla y el motor se queda sin entrada: el control se cerraba al conectar los toques)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
+                           stdin=subprocess.DEVNULL)
         return r.returncode, (r.stdout or b"").decode(errors="ignore"), (r.stderr or b"").decode(errors="ignore")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return -1, "", str(exc)

@@ -532,14 +532,15 @@ def vigem_installer():
 
 
 def _stdin_reader(events):
+    why = "la GUI cerro la entrada"
     try:
         for line in sys.stdin:
             cmd = line.strip().lower()
             if cmd:
                 events.put(("cmd", cmd))
-    except (OSError, ValueError, AttributeError):
-        pass
-    events.put(("cmd", "eof"))
+    except (OSError, ValueError, AttributeError) as exc:
+        why = f"error al leer la entrada: {exc!r}"
+    events.put(("cmd", "eof", why))
 
 
 def main(argv=None):
@@ -681,6 +682,8 @@ def main(argv=None):
                 elif kind == "cmd":
                     cmd = item[1]
                     if cmd in ("quit", "eof"):
+                        if cmd == "eof":
+                            log(f"Me quede sin comandos de la GUI ({item[2] if len(item) > 2 else '?'}): cierro")
                         running = False
                     elif cmd == "reload":
                         last_mtime = mtime()
@@ -716,7 +719,7 @@ def main(argv=None):
                     last_mtime = current
                     reload("archivo modificado")
     except KeyboardInterrupt:
-        pass
+        log("Interrumpido (Ctrl+C)")
     finally:
         try:
             mapper.release_all()

@@ -1077,6 +1077,132 @@ def write_vkbasalt_config(sc):
     return str(VKB_CONF), notes
 
 
+# ---------- Windows: ReShade sobre scrcpy.exe (Direct3D 11) ----------
+# El instalador de ReShade (reshade.me) pone dxgi.dll junto a scrcpy.exe y baja los paquetes "Standard
+# effects" + "SweetFX" a reshade-shaders. kb2pad escribe su propio preset, apunta ReShade.ini a el y prende
+# o apaga ReShade renombrando dxgi.dll (al abrir el juego, cuando scrcpy no lo tiene abierto).
+RESHADE_DLL, RESHADE_OFF = "dxgi.dll", "dxgi.dll.kb2pad-off"
+RESHADE_PRESET = "kb2pad-ReShadePreset.ini"
+VK_CODES = {"Home": 0x24, "End": 0x23, "Insert": 0x2D, "Pause": 0x13, "Scroll_Lock": 0x91, "F12": 0x7B}
+# efecto de kb2pad -> (tecnica, archivo, {parametro: valor}); los nombres son los de SweetFX/Standard
+_RESHADE_FX = ("Deband.fx", "SMAA.fx", "LumaSharpen.fx", "CAS.fx", "Vibrance.fx")
+
+
+def reshade_dir(sc):
+    exe = Path(tool_path(sc, "scrcpy"))
+    return exe.parent if exe.is_file() else None
+
+
+def _find_fx(base, name):
+    for p in (base / "reshade-shaders").rglob(name) if (base / "reshade-shaders").is_dir() else ():
+        return p
+    return None
+
+
+def reshade_status(sc):
+    """{'dir', 'installed', 'active', 'fx': {archivo: ruta o None}}"""
+    d = reshade_dir(sc)
+    if d is None:
+        return {"dir": None, "installed": False, "active": False, "fx": {}}
+    active = (d / RESHADE_DLL).is_file()
+    return {"dir": str(d), "installed": active or (d / RESHADE_OFF).is_file(), "active": active,
+            "fx": {f: (str(_find_fx(d, f)) if _find_fx(d, f) else None) for f in _RESHADE_FX}}
+
+
+def _ini_set(text, section, key, value):
+    """Pone key=value en [section] sin tocar el resto del .ini."""
+    lines = text.splitlines()
+    sec, start, end = None, None, len(lines)
+    for i, line in enumerate(lines):
+        t = line.strip()
+        if t.startswith("[") and t.endswith("]"):
+            if sec == section:
+                end = i
+                break
+            sec = t[1:-1]
+            if sec == section:
+                start = i
+    if start is None:
+        return "\n".join(lines + ([""] if lines else []) + [f"[{section}]", f"{key}={value}"]) + "\n"
+    for i in range(start + 1, end):
+        if lines[i].split("=", 1)[0].strip() == key:
+            lines[i] = f"{key}={value}"
+            return "\n".join(lines) + "\n"
+    j = end
+    while j > start + 1 and not lines[j - 1].strip():
+        j -= 1
+    lines.insert(j, f"{key}={value}")
+    return "\n".join(lines) + "\n"
+
+
+def reshade_techniques(sc, fx):
+    """[(tecnica, archivo, {parametro: valor})] segun la config y los shaders que hay."""
+    out = []
+    if sc.get("filter_deband") and fx.get("Deband.fx"):
+        out.append(("Deband", "Deband.fx", {}))
+    if sc.get("filter_smaa") and fx.get("SMAA.fx"):
+        out.append(("SMAA", "SMAA.fx", {}))
+    sharp = _clamp(sc.get("filter_sharpness"), 0.5, 0.0, 1.0)
+    if sc.get("filter_sharpen") == "dls" and fx.get("LumaSharpen.fx"):
+        # DLS no existe en ReShade: LumaSharpen es lo mas parecido (0.5 -> 0.75, el default es 0.65)
+        out.append(("LumaSharpen", "LumaSharpen.fx", {"sharp_strength": round(0.1 + sharp * 1.3, 3)}))
+    elif sc.get("filter_sharpen") == "cas" and fx.get("CAS.fx"):
+        out.append(("ContrastAdaptiveSharpen", "CAS.fx", {"Sharpening": sharp, "Contrast": 0.0}))
+    if sc.get("filter_vibrance") and fx.get("Vibrance.fx"):
+        out.append(("Vibrance", "Vibrance.fx",
+                    {"Vibrance": round(_clamp(sc.get("filter_vibrance_amount"), 0.35, -1.0, 1.0), 3)}))
+    return out
+
+
+def reshade_apply(sc):
+    """Prepara ReShade antes de abrir scrcpy. Regresa [avisos para el log]."""
+    st = reshade_status(sc)
+    d = Path(st["dir"]) if st["dir"] else None
+    if d is None:
+        return ["filtros: no encontre scrcpy.exe (elige la carpeta de scrcpy)"] if sc.get("filters") else []
+    try:
+        if not sc.get("filters"):
+            if st["active"]:
+                (d / RESHADE_DLL).replace(d / RESHADE_OFF)
+                return ["filtros apagados (ReShade desactivado)"]
+            return []
+        if not st["installed"]:
+            return [f"filtros: ReShade no esta instalado en {d} (reshade.me: elige scrcpy.exe y DirectX 10/11/12)"]
+        notes = []
+        missing = [f for f in ("Vibrance.fx", "LumaSharpen.fx", "CAS.fx") if not st["fx"].get(f)]
+        if missing:
+            notes.append("filtros: faltan " + ", ".join(missing) + " (reinstala ReShade con el paquete SweetFX)")
+        techs = reshade_techniques(sc, st["fx"])
+        if not techs:
+            if st["active"]:
+                (d / RESHADE_DLL).replace(d / RESHADE_OFF)
+            return notes + ["filtros: no hay efectos que aplicar"]
+        names = ",".join(f"{t}@{f}" for t, f, _p in techs)
+        body = ["PreprocessorDefinitions=", f"Techniques={names}", f"TechniqueSorting={names}", ""]
+        for _t, f, params in techs:
+            if params:
+                body.append(f"[{f}]")
+                body += [f"{k}={v:.6f}" for k, v in params.items()]
+                body.append("")
+        (d / RESHADE_PRESET).write_text("\n".join(body))
+        ini = d / "ReShade.ini"
+        text = ini.read_text(errors="ignore") if ini.is_file() else ""
+        if "EffectSearchPaths" not in text:
+            text = _ini_set(text, "GENERAL", "EffectSearchPaths", ".\\reshade-shaders\\Shaders\\**")
+            text = _ini_set(text, "GENERAL", "TextureSearchPaths", ".\\reshade-shaders\\Textures\\**")
+        text = _ini_set(text, "GENERAL", "PresetPath", ".\\" + RESHADE_PRESET)
+        key = sc.get("filter_toggle_key") if sc.get("filter_toggle_key") in VK_CODES else "End"
+        text = _ini_set(text, "INPUT", "KeyEffects", f"{VK_CODES[key]},0,0,0")
+        ini.write_text(text)
+        if not st["active"]:
+            (d / RESHADE_OFF).replace(d / RESHADE_DLL)
+        if key == "Home":
+            notes.append("filtros: Inicio tambien abre el menu de ReShade; para comparar mejor elige Fin")
+        return notes + ["filtros (ReShade): " + " + ".join(t for t, _f, _p in techs) + f" (tecla {key} para comparar)"]
+    except OSError as exc:
+        return [f"filtros: no pude preparar ReShade ({exc}); ¿scrcpy sigue abierto?"]
+
+
 def build_scrcpy_cmd(sc, window=None, version=None, keyboard="disabled", print_fps=False):
     """window: (x, y, w, h) para abrir la ventana ahi (si no, la posicion fija si esta activada).
     version: (mayor, menor) de scrcpy; desde la 4.0 la ventana guarda la proporcion del video y no

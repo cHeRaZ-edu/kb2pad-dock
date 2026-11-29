@@ -1168,7 +1168,8 @@ class ScrcpyTab(QWidget):
         row.addWidget(b_check)
         row.addStretch()
         form.addRow(row)
-        form.addRow("", self._hint(
+        if not IS_WINDOWS:
+            form.addRow("", self._hint(
             "Necesita: Lossless Scaling en Steam con la beta \"lsfg-vk\", lsfg-vk 2.0 (sudo pacman -S lsfg-vk) y "
             "scrcpy 4.0+. kb2pad abre scrcpy con Vulkan y le pasa la configuracion por variables (no toca tus "
             "perfiles de lsfg-vk-ui). Para que se vea parejo el juego debe ir a FPS estables (ej. 30 en alta). "
@@ -1178,15 +1179,14 @@ class ScrcpyTab(QWidget):
                 w.setEnabled(False)
         lay.addWidget(box)
 
-        box = QGroupBox("Filtros de imagen (vkBasalt, experimental)")
+        box = QGroupBox("Filtros de imagen (" + ("ReShade" if IS_WINDOWS else "vkBasalt") + ", experimental)")
         form = QFormLayout(box)
-        if IS_WINDOWS:
-            form.addRow(self._hint("Pendiente en Windows (sera con ReShade sobre scrcpy.exe). Por ahora solo Linux."))
         self.filters = QCheckBox("Aplicar filtros a la imagen del juego (nitidez y color)")
         form.addRow(self.filters)
         row = QHBoxLayout()
         self.f_sharpen = QComboBox()
-        self.f_sharpen.addItem("DLS (con reduccion de ruido)", "dls")
+        self.f_sharpen.addItem("LumaSharpen (el equivalente a DLS)" if IS_WINDOWS else "DLS (con reduccion de ruido)",
+                               "dls")
         self.f_sharpen.addItem("CAS (AMD)", "cas")
         self.f_sharpen.addItem("Sin nitidez", "off")
         row.addWidget(self.f_sharpen)
@@ -1230,6 +1230,8 @@ class ScrcpyTab(QWidget):
         b.clicked.connect(self._pick_shaders)
         row.addWidget(b)
         form.addRow("Shaders de ReShade:", row)
+        if IS_WINDOWS:                                  # en Windows los pone el instalador junto a scrcpy.exe
+            form.setRowVisible(row, False)
         row = QHBoxLayout()
         b_fcheck = QPushButton("Revisar filtros")
         b_fcheck.clicked.connect(self.check_filters)
@@ -1238,9 +1240,20 @@ class ScrcpyTab(QWidget):
         self.b_fapply.setToolTip("Guarda y reabre la ventana del juego para ver los cambios (2-3 s en negro)")
         self.b_fapply.clicked.connect(self.apply_video.emit)
         row.addWidget(self.b_fapply)
+        if IS_WINDOWS:
+            b_dl = QPushButton("Descargar ReShade")
+            b_dl.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://reshade.me")))
+            row.addWidget(b_dl)
         row.addStretch()
         form.addRow(row)
-        form.addRow("", self._hint(
+        if IS_WINDOWS:
+            form.addRow("", self._hint(
+                "Necesita ReShade (reshade.me): en el instalador elige el scrcpy.exe de la carpeta de arriba, API "
+                "DirectX 10/11/12, y deja marcados los paquetes 'Standard effects' y 'SweetFX'. kb2pad escribe su "
+                "propio preset y prende o apaga ReShade al abrir el juego. Inicio abre el menu de ReShade (para "
+                "ajustar en vivo); para comparar usa Fin. Recomendado: LumaSharpen 0.5 + Vibrance 0.35."))
+        else:
+            form.addRow("", self._hint(
             "Necesita: vkBasalt (paru -S vkbasalt) y scrcpy 4.0+. Para el color, los shaders de ReShade: "
             "git clone -b nvidia https://github.com/crosire/reshade-shaders ~/reshade-shaders. kb2pad abre "
             "scrcpy con Vulkan y usa su propia config (no toca ~/.config/vkBasalt). Funciona junto con la "
@@ -1248,9 +1261,6 @@ class ScrcpyTab(QWidget):
         self._filter_widgets = (self.filters, self.f_sharpen, self.f_sharpness, self.f_denoise, self.f_vibrance,
                                 self.f_vib_amount, self.f_deband, self.f_smaa, self.f_key, self.f_shaders, b,
                                 b_fcheck, self.b_fapply)
-        if IS_WINDOWS:
-            for w in self._filter_widgets:
-                w.setEnabled(False)
         lay.addWidget(box)
 
         box = QGroupBox("Al iniciar el juego")
@@ -1356,13 +1366,15 @@ class ScrcpyTab(QWidget):
         if not IS_WINDOWS:
             for w in (self.lsfg_mult, self.lsfg_flow, self.lsfg_perf):
                 w.setEnabled(self.lsfg.isChecked())
+        if True:
             on = self.filters.isChecked()
             for w in self._filter_widgets[1:-2]:      # Revisar y Aplicar siempre (para ver que falta / apagar)
                 w.setEnabled(on)
             sharp = self.f_sharpen.currentData() != "off"
             self.f_sharpness.setEnabled(on and sharp)
-            self.f_denoise.setEnabled(on and self.f_sharpen.currentData() == "dls")
-            self.f_denoise_lbl.setEnabled(on and self.f_sharpen.currentData() == "dls")
+            dls = on and self.f_sharpen.currentData() == "dls" and not IS_WINDOWS     # LumaSharpen no tiene
+            self.f_denoise.setEnabled(dls)
+            self.f_denoise_lbl.setEnabled(dls)
             self.f_vib_amount.setEnabled(on and self.f_vibrance.isChecked())
 
     def _changed(self, *_):
@@ -1655,6 +1667,19 @@ class ScrcpyTab(QWidget):
             self.f_shaders.setText(folder)
 
     def check_filters(self):
+        if IS_WINDOWS:
+            st = C.reshade_status(self.values())
+            fx = st["fx"]
+            lines = [f"Carpeta de scrcpy: {st['dir'] or 'no encontre scrcpy.exe (eligela arriba)'}",
+                     ("ReShade: instalado (" + ("activo" if st["active"] else "apagado por kb2pad") + ")")
+                     if st["installed"] else
+                     "ReShade: NO instalado. Descargalo (reshade.me), elige este scrcpy.exe y DirectX 10/11/12.",
+                     "Shaders: " + ", ".join(f"{k} {'si' if v else 'NO'}" for k, v in fx.items()) if fx else "",
+                     f"Preset que escribe kb2pad: {C.RESHADE_PRESET}"]
+            ok = st["installed"] and fx.get("Vibrance.fx")
+            (QMessageBox.information if ok else QMessageBox.warning)(
+                self, "Filtros de imagen", "\n\n".join(l for l in lines if l))
+            return
         layer = C.find_vkbasalt()
         vib = C.find_vibrance(self.f_shaders.text().strip())
         ver = self._version()
@@ -3859,7 +3884,10 @@ class MainWindow(QMainWindow):
                                 + (", rendimiento" if sc.get("lsfg_performance") else "") + ")")
             else:
                 self.append_log("[juego] generacion de cuadros apagada: necesita scrcpy 4.0 o mas nuevo")
-        if "DISABLE_VKBASALT" in overrides:
+        if IS_WINDOWS:
+            for n in C.reshade_apply(sc):
+                self.append_log(f"[filtros] {n}")
+        elif "DISABLE_VKBASALT" in overrides:
             env.remove("ENABLE_VKBASALT")            # los filtros los decide la pestaña, no el entorno
         elif C.filters_active(sc, ver):
             conf, notes = C.write_vkbasalt_config(sc)

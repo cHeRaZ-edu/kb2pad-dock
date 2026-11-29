@@ -290,7 +290,21 @@ Necesita:
 3. scrcpy 4.0+. kb2pad lo abre con Vulkan.
 
 kb2pad escribe su propia config en `~/.config/kb2pad/vkbasalt/` y no toca `~/.config/vkBasalt`. *Revisar
-filtros* dice qué falta. En Windows está pendiente; se hará con ReShade.
+filtros* dice qué falta.
+
+**En Windows** los filtros se hacen con [ReShade](https://reshade.me) sobre `scrcpy.exe`, con las mismas
+opciones:
+
+1. Descarga ReShade (*Descargar ReShade* en la pestaña) y ejecuta el instalador.
+2. Elige el `scrcpy.exe` de tu carpeta de scrcpy, con la API **DirectX 10/11/12**.
+3. Deja marcados los paquetes **Standard effects** y **SweetFX**.
+
+Desde ahí kb2pad lo maneja solo:
+
+- Escribe su preset (`kb2pad-ReShadePreset.ini`) y apunta `ReShade.ini` a él.
+- Al abrir el juego, prende o apaga ReShade renombrando `dxgi.dll`.
+- DLS no existe en ReShade: en su lugar usa **LumaSharpen**, o CAS.
+- **Inicio** abre el menú de ReShade para ajustar en vivo; para comparar con y sin filtros usa **Fin**.
 
 ## Iniciar el juego
 

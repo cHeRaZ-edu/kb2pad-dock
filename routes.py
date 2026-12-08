@@ -11,8 +11,9 @@ kb2pad rutas - navegar los menus de un juego como rutas de Express/Laravel (expe
 
 Cada salida pasa por cuatro fases (las que recorre F11 en el depurador):
   antes        el middleware: ¿estoy en la pantalla de origen? (puntaje del testigo)
-  controlador  el tap o el Atras
-  espera       hasta que el testigo del destino coincida (o la espera fija si no tiene testigo)
+  controlador  una pausa corta (la pantalla termina de animarse) y el tap o el Atras
+  espera       hasta que el testigo del destino coincida y se mantenga (o la espera fija si no tiene
+               testigo); si sigues en el origen, repite el tap una vez
   despues      ¿llegue? Si no, el depurador se detiene ahi para que corrijas y sigas.
 
 Este modulo no usa ventanas: el overlay (routes_overlay.py) le pasa como capturar y como tocar.
@@ -28,6 +29,9 @@ import macros as M
 THRESHOLD = 0.75            # puntaje minimo para reconocer una pantalla (filtro de bordes)
 MIN_GAP = 0.05              # y ganarle al segundo lugar por esto
 BLIND_WAIT = 1.5            # salida hacia una pantalla sin testigo: espera fija
+DELAY = 0.6                 # pausa antes del tap: la pantalla termina su animacion de entrada
+SETTLE_S = 0.35             # al llegar: el testigo tiene que seguir coincidiendo este tiempo (no a media animacion)
+RETRY_S = 1.6               # si sigues en el origen tanto tiempo despues del tap, se repite el tap (una vez)
 MAX_BACKS = 3               # pantalla desconocida: Atras a lo mucho 3 veces seguidas
 PHASES = ("antes", "controlador", "espera", "despues")
 
@@ -88,14 +92,14 @@ class RouteMap:
             raise ValueError(f"ya existe {path}")
         self.screens[path] = {}
         self.exits.append({"id": self._new_id(), "from": parent, "to": path, "type": "tap", "pos": [0.5, 0.5],
-                           "press": "tap", "wait": 4.0})
+                           "press": "tap", "wait": 4.0, "delay": DELAY})
         self.exits.append({"id": self._new_id(), "from": path, "to": parent, "type": "back", "pos": [0.95, 0.05],
-                           "press": "tap", "wait": 4.0})
+                           "press": "tap", "wait": 4.0, "delay": DELAY})
         return path
 
     def add_exit(self, frm, to, kind="tap"):
         e = {"id": self._new_id(), "from": frm, "to": to, "type": kind, "pos": [0.5, 0.5], "press": "tap",
-             "wait": 4.0}
+             "wait": 4.0, "delay": DELAY}
         self.exits.append(e)
         return e
 
@@ -279,6 +283,11 @@ class Runner:
                 self._state(stack=[goal], at=goal, phase="listo")
                 return
             if cur is None:
+                if not self.rec.ms:
+                    self._pause("Todavia ninguna ruta tiene testigo: no se en que pantalla estoy. Dibuja el testigo "
+                                "de esta pantalla y sigue con F8.", phase="error")
+                    self.rec = self.rmap.recognizer()
+                    continue
                 if backs >= MAX_BACKS:
                     self._pause(f"No reconozco la pantalla (ya presione Atras {backs} veces). Ponle testigo a "
                                 "esta pantalla o navega con Ctrl+clic y sigue con F8.", phase="error")
@@ -311,6 +320,7 @@ class Runner:
             else:
                 self._pause(f"No llegue a {e['to']}. Mueve el punto o vuelve a capturar el testigo y sigue con "
                             "F8 (vuelvo a mirar donde estoy).", phase="error", **info)
+                self.rec = self.rmap.recognizer()
         self.h.log("Demasiados pasos sin llegar; me detengo.")
 
     def _exit(self, e, scores, info):
@@ -322,33 +332,52 @@ class Runner:
                                          "sin testigo"}, **info)
         if self.mode == "into":
             self._pause("Fase: controlador", phase="controlador", **info)
-        # controlador
+        # controlador (antes, una pausa: si la pantalla acaba de aparecer, el juego ignora el tap a media
+        # animacion)
         pos = e.get("pos")
         what = "Atras (Android)" if e["type"] == "back" else f"tap ({pos[0]:.3f}, {pos[1]:.3f})"
         self.h.ghost(pos if e["type"] == "tap" else None)
-        self._state(phase="controlador", vars={"accion": what}, **info)
+        self._state(phase="controlador", vars={"accion": what, "pausa antes": f"{float(e.get('delay', DELAY))} s"},
+                    **info)
+        time.sleep(float(e.get("delay", DELAY)) + random.uniform(0, 0.15))
+        self._check_stop()
         self.h.log(f"  {frm} → {to}: {what}")
-        if e["type"] == "back":
-            self.actions.back()
-        else:
-            self.actions.tap(pos)
+
+        def act():
+            if e["type"] == "back":
+                self.actions.back()
+            else:
+                self.actions.tap(pos)
+
+        act()
         self.h.ghost(None)
         # espera
         if self.mode == "into":
             self._pause("Fase: espera", phase="espera", **info)
         t0 = time.monotonic()
-        arrived, score = False, None
+        arrived, score, retried = False, None, False
         if self.rmap.witness(to):
             limit = float(e.get("wait", 4.0))
+            since = None                              # desde cuando coincide el destino
             time.sleep(random.uniform(0.25, 0.45))
             while time.monotonic() - t0 < limit:
                 self._check_stop()
                 img = self.frames()
                 sid, score, sc = self.rec.identify(img)
                 self.h.where(sid, score, sid is not None, sc)
+                now = time.monotonic()
                 if sid == to:
-                    arrived = True
-                    break
+                    since = since or now
+                    if now - since >= SETTLE_S:      # estable: ya no esta a media animacion
+                        arrived = True
+                        break
+                else:
+                    since = None
+                    # el tap no entro (seguimos en el origen reconocido): se repite una vez
+                    if not retried and sid == frm and self.rmap.witness(frm) and now - t0 >= RETRY_S:
+                        retried = True
+                        self.h.log(f"    sigo en {frm}: repito el {'Atras' if e['type'] == 'back' else 'tap'}")
+                        act()
                 time.sleep(random.uniform(0.12, 0.25))
             self.assumed = None
         else:

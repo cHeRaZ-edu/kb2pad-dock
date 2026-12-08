@@ -48,6 +48,8 @@ Selecciona la ruta destino en el navbar y usa estas teclas:
 - **Shift+F5:** detener.
 - **● Break:** marca una ruta. Al correr, se detiene al llegar ahí.
 
+Antes de cada tap hay una **pausa** (0.6 s por defecto, ajustable en cada salida). Sirve para que la pantalla termine su animación, porque el juego ignora los taps a media animación. Al llegar, el testigo tiene que mantenerse un momento para darlo por bueno. Si después del tap sigues en la pantalla de origen, **repite el tap una vez**.
+
 Si una salida falla (no llegó o no reconoce la pantalla), **se pausa en ese punto** en lugar de abortar. Puedes mover el punto, volver a capturar el testigo o moverte con Ctrl+clic. Luego sigue con F8 y vuelve a ubicarse.
 
 ## Detalles

@@ -463,6 +463,18 @@ class Panel(QWidget):
         row.addWidget(self.spin_wait)
         gl.addLayout(row)
         row = QHBoxLayout()
+        row.addWidget(QLabel("pausa antes del tap"))
+        self.spin_delay = QDoubleSpinBox()
+        self.spin_delay.setRange(0.0, 5.0)
+        self.spin_delay.setSingleStep(0.1)
+        self.spin_delay.setSuffix(" s")
+        self.spin_delay.setToolTip("Espera antes de tocar: si la pantalla acaba de aparecer, el juego ignora el tap "
+                                   "mientras se anima")
+        self.spin_delay.valueChanged.connect(lambda *_: ctl.exit_changed())
+        row.addWidget(self.spin_delay)
+        row.addStretch()
+        gl.addLayout(row)
+        row = QHBoxLayout()
         self.btn_test = QPushButton("▶ Probar")
         self.btn_test.setToolTip("Hace esta salida una vez (sin revisar nada)")
         self.btn_test.clicked.connect(ctl.test_exit)
@@ -810,15 +822,16 @@ class Overlay(QObject):
         self.sel_exit = eid
         p = self.panel
         e = self.rmap.exit(eid) if eid is not None else None
-        for w in (p.cmb_type, p.spin_wait, p.btn_test, p.btn_del_exit):
+        for w in (p.cmb_type, p.spin_wait, p.spin_delay, p.btn_test, p.btn_del_exit):
             w.setEnabled(e is not None)
         if e:
-            p.cmb_type.blockSignals(True)
-            p.spin_wait.blockSignals(True)
+            for w in (p.cmb_type, p.spin_wait, p.spin_delay):
+                w.blockSignals(True)
             p.cmb_type.setCurrentIndex(max(0, p.cmb_type.findData(e["type"])))
             p.spin_wait.setValue(float(e.get("wait", 4.0)))
-            p.cmb_type.blockSignals(False)
-            p.spin_wait.blockSignals(False)
+            p.spin_delay.setValue(float(e.get("delay", R.DELAY)))
+            for w in (p.cmb_type, p.spin_wait, p.spin_delay):
+                w.blockSignals(False)
             if e["type"] == "tap":
                 p.lbl_exit.setText(f"Este tap se hace en la pantalla {e['from']}. Arrastra (o haz clic) el punto "
                                    "verde sobre el juego para moverlo.")
@@ -882,6 +895,7 @@ class Overlay(QObject):
             return
         e["type"] = self.panel.cmb_type.currentData()
         e["wait"] = round(self.panel.spin_wait.value(), 2)
+        e["delay"] = round(self.panel.spin_delay.value(), 2)
         self.save()
         self.select(self.sel, keep_exit=True)
 

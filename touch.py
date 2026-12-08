@@ -50,6 +50,7 @@ RELIFT_BACK = 0.8           # al recentrar, el dedo baja del lado contrario (fra
 EDGE_MARGIN = 0.03          # modo vector: el dedo se recentra al acercarse a esta distancia del borde (fraccion del alto)
 
 ACTION_DOWN, ACTION_UP, ACTION_MOVE = 0, 1, 2
+MSG_INJECT_KEYCODE = 0
 MSG_INJECT_TOUCH = 2
 
 
@@ -203,6 +204,18 @@ class TouchClient:
 
     def move(self, pid, x, y):
         self.touch(ACTION_MOVE, pid, x, y)
+
+    def key(self, keycode):
+        """Presiona y suelta una tecla de Android (ej. 4 = Atras). La usan las macros."""
+        with self.lock:
+            for action in (ACTION_DOWN, ACTION_UP):
+                if not self.sock:
+                    return
+                try:
+                    self.sock.sendall(struct.pack(">BBiii", MSG_INJECT_KEYCODE, action, keycode, 0, 0))
+                except OSError:
+                    self.sock = None
+                    return
 
     def close(self):
         with self.lock:

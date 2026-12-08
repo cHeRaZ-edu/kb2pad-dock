@@ -3374,6 +3374,14 @@ class MainWindow(QMainWindow):
         self.t_thermal.changed.connect(self.mark_dirty)
         self.t_thermal.test_hud.connect(self.test_hud)
         self.t_thermal.changed.connect(lambda: hasattr(self, "hud") and self._update_hud())
+        # --- Sets de MH Outlanders (experimental, solo ese juego): navegar los menus solo
+        try:
+            from games.mh_outlanders import SetsMHTab
+            self.t_mhsets = SetsMHTab(lambda: self.t_scrcpy.values(), self._pick_point, self.append_log)
+            self.tabs.addTab(scrolled(self.t_mhsets), "Sets MH (experimental)")
+        except Exception as exc:                     # un modulo experimental no debe impedir abrir kb2pad
+            self.t_mhsets = None
+            print(f"Sets MH: no se pudo cargar ({exc!r})", flush=True)
         for t in (self.t_bind, self.t_sticks, self.t_mouse, self.t_touch, self.t_scrcpy):
             t.changed.connect(self.mark_dirty)
         self.t_scrcpy.log.connect(self.append_log)
@@ -3763,6 +3771,11 @@ class MainWindow(QMainWindow):
             self.blanker.cover(self._game_screen())
         else:
             self.blanker.hide()
+
+    def _pick_point(self, sc, pos, title):
+        """Para la pestaña de Sets MH: elegir un punto sobre una captura del celular."""
+        dlg = ScreenPickDialog(sc, pos, title, parent=self)
+        return dlg.value() if dlg.exec() else None
 
     def append_log(self, text):
         self.logbox.appendPlainText(text)

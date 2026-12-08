@@ -22,17 +22,18 @@ Una ruta sin testigo se recorre **a ciegas**: toca, espera un momento fijo y sup
    - **Encima del juego:** un lienzo con borde punteado.
    - **Al lado:** el panel, con el navbar de rutas.
 3. **Ctrl+clic** manda un tap al juego y **Ctrl+arrastrar** desliza. Así te mueves por el juego sin cerrar el overlay.
-4. **Crear `/menu`:**
+4. **Modo edición** (botón **✎ Editar** o la tecla **E**): solo ahí se ven y se mueven los puntos y los testigos, y aparecen las salidas y el testigo de la ruta elegida. Fuera de edición, un clic suelto no cambia nada. El depurador y el log están en kb2pad, en la pestaña **MH Outlanders**; sobre el juego solo queda una línea de estado.
+5. **Crear `/menu`** (en modo edición):
    1. Selecciona `/` y presiona **+ Ruta** → `menu`.
    2. Con el juego en la aldea, arrastra (o haz clic) el **punto verde** sobre el botón del menú.
    3. Prueba con **▶ Probar**.
    4. En **Salidas de /menu**, el regreso viene con *Atrás de Android*. Si el juego no responde a esa tecla, cámbialo a *Tap* y coloca el punto en la X.
-5. **Testigo:** con el juego en esa pantalla, presiona **Dibujar** y arrastra un rectángulo sobre algo que solo esa pantalla tenga.
+6. **Testigo:** con el juego en esa pantalla, presiona **Dibujar** y arrastra un rectángulo sobre algo que solo esa pantalla tenga.
    - Si la pantalla tiene la ruta escrita arriba a la izquierda (`Aventurero/Equipamiento`), usa esa franja.
    - Puedes sumar hasta 4 muestras con **+ Muestra**. Con fondos distintos reconoce mejor.
    - Arriba del panel, **Aquí:** muestra la pantalla que reconoce en vivo y su puntaje.
-6. **Rutas anidadas:** selecciona `/menu` → **+ Ruta** → `aventureros` y te queda `/menu/aventureros`.
-7. **+ Salida** sirve para conectar pantallas que no son padre e hija. Por ejemplo `/brigada/multijugador` → `/`, con el botón que te regresa al mundo.
+7. **Rutas anidadas:** selecciona `/menu` → **+ Ruta** → `aventureros` y te queda `/menu/aventureros`.
+8. **+ Salida** sirve para conectar pantallas que no son padre e hija. Por ejemplo `/brigada/multijugador` → `/`, con el botón que te regresa al mundo.
 
 ## Depurador
 

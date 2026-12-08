@@ -23,7 +23,7 @@ import time
 from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QInputDialog,
-                             QLabel, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+                             QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import macros as M
@@ -210,6 +210,16 @@ class Canvas(QWidget):
         self.drag = None                # ("point", eid) | ("witness", start, end) | ("ctrl", last)
         self.ghost = None
         self.aspect = None
+        self.status = ""                # linea del depurador
+        self.msg, self.msg_t = "", 0.0  # aviso corto (lo ultimo del log)
+        self.msg_timer = QTimer(self)
+        self.msg_timer.setSingleShot(True)
+        self.msg_timer.timeout.connect(self.update)
+
+    def toast(self, msg):
+        self.msg, self.msg_t = msg.strip(), time.monotonic()
+        self.msg_timer.start(4000)
+        self.update()
 
     # ---------- coordenadas: 0-1 sobre el video (sin las barras negras)
     def video(self):
@@ -243,8 +253,8 @@ class Canvas(QWidget):
         f = QFont()
         f.setBold(True)
         p.setFont(f)
-        # testigo de la ruta elegida
-        w = ctl.rmap.witness(ctl.sel) if ctl.sel else None
+        # testigo de la ruta elegida (solo en modo edicion)
+        w = ctl.rmap.witness(ctl.sel) if ctl.sel and ctl.edit else None
         if w:
             x0, y0, x1, y1 = w["rect"]
             box = QRectF(r.x() + x0 * r.width(), r.y() + y0 * r.height(), (x1 - x0) * r.width(),
@@ -259,7 +269,7 @@ class Canvas(QWidget):
             p.setBrush(QColor(60, 220, 230, 40))
             p.drawRect(QRectF(a, b).normalized())
         # punto de la salida elegida
-        e = ctl.rmap.exit(ctl.sel_exit) if ctl.sel_exit is not None else None
+        e = ctl.rmap.exit(ctl.sel_exit) if ctl.sel_exit is not None and ctl.edit else None
         if e and e["type"] == "tap":
             c = self.to_px(e["pos"])
             p.setPen(QPen(QColor(255, 255, 255), 2))
@@ -275,17 +285,34 @@ class Canvas(QWidget):
             p.setPen(QPen(QColor(255, 80, 80), 3, Qt.PenStyle.DashLine))
             p.setBrush(QColor(255, 80, 80, 50))
             p.drawEllipse(c, 22, 22)
-        # aviso de modo
-        msg = ("Arrastra un rectangulo sobre lo que identifica " + str(ctl.sel) + "  (Esc cancela)"
-               if self.mode == "witness" else "RUTAS · Ctrl+clic: tap al juego · Ctrl+arrastrar: deslizar")
+        # arriba: modo, depurador y el ultimo aviso
+        if self.mode == "witness":
+            lines = [("Arrastra un rectangulo sobre lo que identifica " + str(ctl.sel) + "  (Esc cancela)",
+                      QColor(60, 230, 230))]
+        else:
+            lines = [("✎ EDICION · clic: mover el punto · Ctrl+clic: tap al juego · E: salir" if ctl.edit else
+                      "RUTAS · Ctrl+clic: tap al juego · E: editar", QColor(255, 200, 80) if ctl.edit else
+                      QColor(150, 220, 255))]
+        if self.status:
+            lines.append((self.status, QColor(255, 210, 77) if self.status.startswith("⏸") else
+                          QColor(120, 220, 140)))
+        if self.msg and time.monotonic() - self.msg_t < 4.0:
+            lines.append((self.msg, QColor(200, 200, 200)))
         fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(msg) + 20
-        top = QRectF((self.width() - tw) / 2, 6, tw, fm.height() + 8)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(10, 12, 16, 190))
-        p.drawRoundedRect(top, 6, 6)
-        p.setPen(QColor(150, 220, 255) if self.mode != "witness" else QColor(60, 230, 230))
-        p.drawText(top, Qt.AlignmentFlag.AlignCenter, msg)
+        y = 6
+        for text, col in lines:
+            tw = min(fm.horizontalAdvance(text) + 20, self.width() - 20)
+            box = QRectF((self.width() - tw) / 2, y, tw, fm.height() + 8)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(10, 12, 16, 200))
+            p.drawRoundedRect(box, 6, 6)
+            p.setPen(col)
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, fm.elidedText(text, Qt.TextElideMode.ElideRight, int(tw - 12)))
+            y += fm.height() + 12
+        if ctl.edit:
+            p.setPen(QPen(QColor(255, 200, 80, 220), 3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(QRectF(self.rect()).adjusted(2, 2, -2, -2))
 
     # ---------- mouse
     def mousePressEvent(self, ev):
@@ -296,6 +323,8 @@ class Canvas(QWidget):
             self.drag = ("ctrl", n)
             self.ctl.touch.down(n)
             return
+        if not self.ctl.edit:
+            return                      # fuera de edicion un clic no mueve nada
         if self.mode == "witness":
             self.drag = ("witness", n, n)
             self.update()
@@ -408,14 +437,14 @@ class Panel(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Ruta", "Testigo"])
         self.tree.setColumnWidth(0, 210)
-        self.tree.setMinimumHeight(170)
+        self.tree.setMinimumHeight(150)
         self.tree.currentItemChanged.connect(lambda *_: ctl.select(self.current_path()))
         self.tree.itemDoubleClicked.connect(lambda *_: ctl.go("continue"))
-        lay.addWidget(self.tree, 2)
+        lay.addWidget(self.tree, 1)
         row = QHBoxLayout()
-        self.btn_go = QPushButton("▶ Ir  F8")
-        self.btn_step = QPushButton("⤼ Paso  F10")
-        self.btn_into = QPushButton("⤓ Fase  F11")
+        self.btn_go = QPushButton("▶ Ir F8")
+        self.btn_step = QPushButton("⤼ Paso F10")
+        self.btn_into = QPushButton("⤓ Fase F11")
         self.btn_stop = QPushButton("⏹")
         self.btn_stop.setToolTip("Detener (Shift+F5)")
         for b, m in ((self.btn_go, "continue"), (self.btn_step, "step"), (self.btn_into, "into")):
@@ -423,7 +452,22 @@ class Panel(QWidget):
             row.addWidget(b)
         self.btn_stop.clicked.connect(ctl.stop)
         row.addWidget(self.btn_stop)
+        self.btn_bp = QPushButton("●")
+        self.btn_bp.setToolTip("Breakpoint: al correr, se detiene al llegar a esta ruta")
+        self.btn_bp.clicked.connect(ctl.toggle_bp)
+        row.addWidget(self.btn_bp)
         lay.addLayout(row)
+        self.btn_edit = QPushButton("✎ Editar  (E)")
+        self.btn_edit.setCheckable(True)
+        self.btn_edit.setToolTip("Solo en modo edicion se ven y se mueven los puntos y los testigos")
+        self.btn_edit.setStyleSheet("QPushButton:checked{background:#1f6feb;border-color:#58a6ff}")
+        self.btn_edit.toggled.connect(ctl.set_edit)
+        lay.addWidget(self.btn_edit)
+
+        # --- edicion (solo visible en modo edicion)
+        self.edit_box = QWidget()
+        el = QVBoxLayout(self.edit_box)
+        el.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         self.btn_add = QPushButton("+ Ruta")
         self.btn_add.setToolTip("Ruta hija de la seleccionada (crea su entrada con tap y su regreso con Atras)")
@@ -431,21 +475,17 @@ class Panel(QWidget):
         self.btn_exit = QPushButton("+ Salida")
         self.btn_exit.setToolTip("Otra salida desde la ruta seleccionada a cualquier ruta")
         self.btn_exit.clicked.connect(ctl.add_exit)
-        self.btn_bp = QPushButton("● Break")
-        self.btn_bp.setToolTip("Breakpoint: al correr, se detiene al llegar a esta ruta")
-        self.btn_bp.clicked.connect(ctl.toggle_bp)
-        self.btn_del = QPushButton("Borrar")
+        self.btn_del = QPushButton("Borrar ruta")
         self.btn_del.clicked.connect(ctl.delete_route)
-        for b in (self.btn_add, self.btn_exit, self.btn_bp, self.btn_del):
+        for b in (self.btn_add, self.btn_exit, self.btn_del):
             row.addWidget(b)
-        lay.addLayout(row)
+        el.addLayout(row)
 
-        # salidas
         g = QGroupBox("Salidas")
         self.g_exits = g
         gl = QVBoxLayout(g)
         self.exits = QListWidget()
-        self.exits.setMaximumHeight(110)
+        self.exits.setMinimumHeight(78)
         self.exits.currentItemChanged.connect(lambda *_: ctl.select_exit(self.current_exit()))
         gl.addWidget(self.exits)
         row = QHBoxLayout()
@@ -453,7 +493,22 @@ class Panel(QWidget):
         self.cmb_type.addItem("Tap", "tap")
         self.cmb_type.addItem("Atras de Android", "back")
         self.cmb_type.currentIndexChanged.connect(lambda *_: ctl.exit_changed())
-        row.addWidget(self.cmb_type)
+        row.addWidget(self.cmb_type, 1)
+        self.btn_test = QPushButton("▶ Probar")
+        self.btn_test.setToolTip("Hace esta salida una vez (sin revisar nada)")
+        self.btn_test.clicked.connect(ctl.test_exit)
+        row.addWidget(self.btn_test)
+        gl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("pausa"))
+        self.spin_delay = QDoubleSpinBox()
+        self.spin_delay.setRange(0.0, 5.0)
+        self.spin_delay.setSingleStep(0.1)
+        self.spin_delay.setSuffix(" s")
+        self.spin_delay.setToolTip("Pausa antes del tap: si la pantalla acaba de aparecer, el juego ignora el tap "
+                                   "mientras se anima")
+        self.spin_delay.valueChanged.connect(lambda *_: ctl.exit_changed())
+        row.addWidget(self.spin_delay)
         row.addWidget(QLabel("espera max"))
         self.spin_wait = QDoubleSpinBox()
         self.spin_wait.setRange(0.5, 20.0)
@@ -461,36 +516,17 @@ class Panel(QWidget):
         self.spin_wait.setSuffix(" s")
         self.spin_wait.valueChanged.connect(lambda *_: ctl.exit_changed())
         row.addWidget(self.spin_wait)
-        gl.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("pausa antes del tap"))
-        self.spin_delay = QDoubleSpinBox()
-        self.spin_delay.setRange(0.0, 5.0)
-        self.spin_delay.setSingleStep(0.1)
-        self.spin_delay.setSuffix(" s")
-        self.spin_delay.setToolTip("Espera antes de tocar: si la pantalla acaba de aparecer, el juego ignora el tap "
-                                   "mientras se anima")
-        self.spin_delay.valueChanged.connect(lambda *_: ctl.exit_changed())
-        row.addWidget(self.spin_delay)
-        row.addStretch()
-        gl.addLayout(row)
-        row = QHBoxLayout()
-        self.btn_test = QPushButton("▶ Probar")
-        self.btn_test.setToolTip("Hace esta salida una vez (sin revisar nada)")
-        self.btn_test.clicked.connect(ctl.test_exit)
-        self.btn_del_exit = QPushButton("Borrar salida")
+        self.btn_del_exit = QPushButton("✕")
+        self.btn_del_exit.setToolTip("Borrar esta salida")
         self.btn_del_exit.clicked.connect(ctl.delete_exit)
-        row.addWidget(self.btn_test)
         row.addWidget(self.btn_del_exit)
-        row.addStretch()
         gl.addLayout(row)
         self.lbl_exit = QLabel()
         self.lbl_exit.setWordWrap(True)
         self.lbl_exit.setStyleSheet("color:#8b949e")
         gl.addWidget(self.lbl_exit)
-        lay.addWidget(g)
+        el.addWidget(g)
 
-        # testigo
         g = QGroupBox("Testigo (middleware)")
         self.g_wit = g
         gl = QVBoxLayout(g)
@@ -510,29 +546,15 @@ class Panel(QWidget):
         for b in (self.btn_draw, self.btn_sample, self.btn_clear):
             row.addWidget(b)
         gl.addLayout(row)
-        lay.addWidget(g)
+        el.addWidget(g)
+        lay.addWidget(self.edit_box)
+        self.edit_box.setVisible(False)
 
-        # depurador
-        g = QGroupBox("Depurador")
-        gl = QVBoxLayout(g)
-        self.lbl_stack = QLabel("—")
-        self.lbl_stack.setWordWrap(True)
-        self.lbl_dbg = QLabel()
-        self.lbl_dbg.setWordWrap(True)
-        self.lbl_dbg.setTextFormat(Qt.TextFormat.RichText)
-        gl.addWidget(self.lbl_stack)
-        gl.addWidget(self.lbl_dbg)
-        lay.addWidget(g)
-
-        self.logbox = QPlainTextEdit()
-        self.logbox.setReadOnly(True)
-        self.logbox.setMaximumBlockCount(400)
-        self.logbox.setMinimumHeight(110)
-        lay.addWidget(self.logbox, 1)
-        hint = QLabel("Ctrl+clic: tap al juego · Ctrl+arrastrar: deslizar · Esc: cerrar")
+        hint = QLabel("Ctrl+clic: tap al juego · E: editar · Esc: cerrar\nEl depurador y el log estan en kb2pad, "
+                      "pestaña MH Outlanders")
         hint.setStyleSheet("color:#8b949e")
         lay.addWidget(hint)
-        self.resize(380, 900)
+        self.resize(380, 430)
 
     def current_path(self):
         it = self.tree.currentItem()
@@ -558,6 +580,7 @@ class Overlay(QObject):
         self.path = Path(self.path) if self.path else None
         self.rmap = R.RouteMap.load(self.path) if self.path else R.RouteMap()
         self.sel, self.sel_exit = "/", None
+        self.edit = False
         self.here, self.here_score, self.here_ok = None, 0.0, False
         self.assumed = None
         self.runner = None
@@ -577,7 +600,8 @@ class Overlay(QObject):
         self.canvas = Canvas(self)
         self.panel = Panel(self)
         for key, slot in (("F8", lambda: self.go("continue")), ("F10", lambda: self.go("step")),
-                          ("F11", lambda: self.go("into")), ("Shift+F5", self.stop), ("Esc", self._esc)):
+                          ("F11", lambda: self.go("into")), ("Shift+F5", self.stop), ("Esc", self._esc),
+                          ("E", lambda: self.panel.btn_edit.toggle())):
             for w in (self.canvas, self.panel):
                 sc = QShortcut(QKeySequence(key), w)
                 sc.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -669,8 +693,8 @@ class Overlay(QObject):
 
     # ---------- log / guardar
     def _log(self, msg):
-        self.panel.logbox.appendPlainText(msg)
         say(msg)
+        self.canvas.toast(msg)
 
     log = _log
 
@@ -924,7 +948,20 @@ class Overlay(QObject):
             self._log(f"Probar: tap ({e['pos'][0]:.3f}, {e['pos'][1]:.3f}) ({e['from']} → {e['to']})")
             threading.Thread(target=self.touch.tap, args=(list(e["pos"]),), daemon=True).start()
 
+    def set_edit(self, on):
+        """Modo edicion: solo asi se ven y se mueven los puntos y los testigos (un clic suelto ya no los mueve)."""
+        self.edit = bool(on)
+        if not on:
+            self.canvas.mode, self.canvas.drag = "", None
+        self.panel.edit_box.setVisible(self.edit)
+        self.panel.adjustSize()
+        self.panel.resize(380, self.panel.sizeHint().height())
+        self.canvas.update()
+        say("Modo edicion " + ("activado" if on else "desactivado"))
+
     def draw_witness(self):
+        if not self.edit:
+            self.panel.btn_edit.setChecked(True)
         self.canvas.mode = "witness"
         self.canvas.activateWindow()
         self.canvas.update()
@@ -980,7 +1017,8 @@ class Overlay(QObject):
         bps = [p for p, s in self.rmap.screens.items() if s.get("bp")]
         self.runner = R.Runner(self.rmap, self.source.grab, RouteActions(self.touch), Hooks(self.b), bps)
         self.runner.start(goal, mode, assumed=self.assumed or (self.here if not self.here_ok else None))
-        self.panel.lbl_stack.setText(f"→ {goal}")
+        self.canvas.status = f"▶ ir a {goal}"
+        self.canvas.update()
 
     def stop(self):
         if self.runner and self.runner.running:
@@ -991,28 +1029,18 @@ class Overlay(QObject):
         self.canvas.update()
 
     def _state(self, d):
-        p = self.panel
+        """El detalle va a la pestaña MH Outlanders de kb2pad; sobre el juego, una linea."""
+        say("@state " + json.dumps(d, ensure_ascii=False, default=str))
         if d.get("done"):
-            p.lbl_dbg.setText("<span style='color:#8b949e'>sin correr</span>")
+            self.canvas.status = ""
             if self.runner:
                 self.assumed = self.runner.assumed
-            return
-        if d.get("stack"):
-            at = d.get("at")
-            p.lbl_stack.setText("pila: " + "  →  ".join(f"<b>{s}</b>" if s == at else s for s in d["stack"]))
-            p.lbl_stack.setTextFormat(Qt.TextFormat.RichText)
-        phase = d.get("phase") or ""
-        parts = []
-        if phase:
-            parts.append("fase: " + "  ".join(f"<b style='color:#58a6ff'>[{x}]</b>" if x == phase else x
-                                              for x in R.PHASES) + ("" if phase in R.PHASES else f"  <b>{phase}</b>"))
-        for k, v in (d.get("vars") or {}).items():
-            parts.append(f"{k}: <b>{v}</b>")
-        if d.get("paused"):
-            col = "#ff6b6b" if phase == "error" else "#ffd24d"
-            parts.append(f"<span style='color:{col}'>⏸ {d.get('reason', '')}</span>"
-                         "<br><span style='color:#8b949e'>F8 seguir · F10 paso · F11 fase · Shift+F5 detener</span>")
-        p.lbl_dbg.setText("<br>".join(parts))
+        elif d.get("paused"):
+            self.canvas.status = f"⏸ {d.get('reason', '')}   ·   F8 seguir · F10 paso · F11 fase · Shift+F5 detener"
+        elif d.get("stack"):
+            to = d.get("to") or ""
+            self.canvas.status = f"▶ {d.get('at', '')} → {to}   ·   fase: {d.get('phase', '')}"
+        self.canvas.update()
 
 
 # ================================================================ main

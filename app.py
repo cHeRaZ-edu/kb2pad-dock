@@ -2339,8 +2339,10 @@ class HudClient:
 class RoutesClient:
     """Lanza el overlay de rutas (app.py --routes / kb2pad.exe --routes) y le pasa su config por stdin."""
 
-    def __init__(self, parent, log, on_closed):
+    def __init__(self, parent, log, on_closed, on_state=None, on_line=None):
         self.log, self.on_closed = log, on_closed
+        self.on_state, self.on_line = on_state, on_line
+        self._buf = ""
         self.proc = QProcess(parent)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._out)
@@ -2371,9 +2373,23 @@ class RoutesClient:
             data = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
         except RuntimeError:                       # la app se esta cerrando
             return
-        for line in data.splitlines():
-            if line.strip():
-                self.log(f"[rutas] {line.strip()}")
+        self._buf += data
+        *lines, self._buf = self._buf.split("\n")
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("@state "):              # el depurador del overlay (para la pestaña)
+                try:
+                    st = json.loads(line[7:])
+                except ValueError:
+                    continue
+                if self.on_state:
+                    self.on_state(st)
+                continue
+            self.log(f"[rutas] {line}")
+            if self.on_line:
+                self.on_line(line)
 
     def _finished(self, code, _status):
         if code != 0:
@@ -3420,7 +3436,9 @@ class MainWindow(QMainWindow):
         self.t_thermal.test_hud.connect(self.test_hud)
         self.t_thermal.changed.connect(lambda: hasattr(self, "hud") and self._update_hud())
         # --- MH Outlanders (experimental, solo ese juego): rutas de navegacion y, despues, sets
-        self.routes = RoutesClient(self, self.append_log, self._routes_closed)
+        self.routes = RoutesClient(self, self.append_log, self._routes_closed,
+                                   on_state=lambda st: self.t_mh and self.t_mh.debug_state(st),
+                                   on_line=lambda line: self.t_mh and self.t_mh.debug_log(line))
         try:
             from games.mh_outlanders import MHOutlandersTab
             self.t_mh = MHOutlandersTab()

@@ -11,8 +11,10 @@ Las rutas se guardan en CONFIG_DIR/mh_outlanders_rutas.json.
 import shutil
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import (QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTreeWidget,
-                             QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
+                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import config as C
 import routes as R
@@ -60,6 +62,32 @@ class MHOutlandersTab(QWidget):
         gl.addWidget(self.lbl)
         lay.addWidget(g)
 
+        g = QGroupBox("Depurador de rutas (lo que pasa en el overlay)")
+        gl = QVBoxLayout(g)
+        self.lbl_stack = QLabel("—")
+        self.lbl_stack.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_stack.setWordWrap(True)
+        self.lbl_dbg = QLabel("<span style='color:gray'>sin correr</span>")
+        self.lbl_dbg.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_dbg.setWordWrap(True)
+        gl.addWidget(self.lbl_stack)
+        gl.addWidget(self.lbl_dbg)
+        self.logbox = QPlainTextEdit()
+        self.logbox.setReadOnly(True)
+        self.logbox.setMaximumBlockCount(1500)
+        self.logbox.setMinimumHeight(180)
+        mono = QFont("monospace")
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        self.logbox.setFont(mono)
+        gl.addWidget(self.logbox)
+        row = QHBoxLayout()
+        row.addStretch()
+        b = QPushButton("Limpiar log")
+        b.clicked.connect(self.logbox.clear)
+        row.addWidget(b)
+        gl.addLayout(row)
+        lay.addWidget(g)
+
         g = QGroupBox("Sets")
         gl = QVBoxLayout(g)
         sets = QLabel("Todavia no. Un set va a guardar aventurero (y el tipo del predestinado: asalto, disruptor o "
@@ -71,6 +99,34 @@ class MHOutlandersTab(QWidget):
         lay.addWidget(g)
         lay.addStretch()
         self.reload()
+
+    # ---------- depurador (lo manda el overlay)
+    PHASES = ("antes", "controlador", "espera", "despues")
+
+    def debug_log(self, line):
+        self.logbox.appendPlainText(line)
+
+    def debug_state(self, d):
+        if d.get("done"):
+            self.lbl_dbg.setText("<span style='color:gray'>sin correr</span>")
+            return
+        if d.get("stack"):
+            at = d.get("at")
+            self.lbl_stack.setText("pila: " + "  →  ".join(f"<b>{s}</b>" if s == at else s for s in d["stack"]))
+        phase = d.get("phase") or ""
+        parts = []
+        if phase:
+            parts.append("fase: " + "  ".join(f"<b style='color:#1f6feb'>[{x}]</b>" if x == phase else x
+                                              for x in self.PHASES) + ("" if phase in self.PHASES else
+                                                                       f"  <b>{phase}</b>"))
+        for k, v in (d.get("vars") or {}).items():
+            parts.append(f"{k}: <b>{v}</b>")
+        if d.get("paused"):
+            col = "#d73a49" if phase == "error" else "#b08800"
+            parts.append(f"<span style='color:{col}'>⏸ {d.get('reason', '')}</span><br>"
+                         "<span style='color:gray'>En el overlay: F8 seguir · F10 paso · F11 fase · Shift+F5 "
+                         "detener</span>")
+        self.lbl_dbg.setText("<br>".join(parts))
 
     def reload(self):
         rmap = R.RouteMap.load(DATA_PATH)

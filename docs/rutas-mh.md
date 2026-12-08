@@ -45,6 +45,17 @@ Al tocar *Aventureros*, el juego abre la última pestaña que usaste: Atributo, 
 
 Al pedir `/menu/aventureros/equipo`, toca Aventureros, mira en qué pestaña cayó y, si no es Equipo, toca la pestaña. Al pedir solo `/menu/aventureros`, le basta con caer en cualquier pestaña.
 
+### Pantalla aparte (dentro de un grupo)
+
+Algunas rutas se abren desde cualquier pestaña del grupo, pero llevan a otra pantalla que **ya no tiene las pestañas**. Es el caso del libro de **reflexiones**. Para esas, marca **Pantalla aparte** en modo edición:
+
+- **Entrada:** el tap del libro, que vale desde cualquier pestaña.
+- **Salidas:** no usa las salidas del grupo.
+- **Regreso:** la flecha ←, que vuelve al grupo, a la pestaña de donde saliste.
+- **Testigo:** pon algo fijo de esa pantalla, como "Reflexiones obtenidas". Arriba dice el arma ("Aventurero/Espadas dobles") y eso cambia con el arma.
+
+En el navbar se marca con ↗.
+
 ## Depurador
 
 Selecciona la ruta destino en el navbar y usa estas teclas:

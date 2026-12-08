@@ -486,6 +486,11 @@ class Panel(QWidget):
                                   "las hijas; sus pestañas y el regreso se pueden usar desde cualquier hija.")
         self.chk_group.toggled.connect(ctl.toggle_group)
         el.addWidget(self.chk_group)
+        self.chk_alone = QCheckBox("Pantalla aparte: no usa las pestañas del grupo")
+        self.chk_alone.setToolTip("Para una ruta dentro de un grupo que abre otra pantalla sin las pestañas (ej. el "
+                                  "libro de reflexiones). Su regreso (la flecha) vuelve al grupo.")
+        self.chk_alone.toggled.connect(ctl.toggle_alone)
+        el.addWidget(self.chk_alone)
 
         g = QGroupBox("Salidas")
         self.g_exits = g
@@ -793,7 +798,8 @@ class Overlay(QObject):
             scr = self.rmap.screens.get(path) or {}
             name = "/" if path == "/" else "/" + path.rsplit("/", 1)[1]
             group = self.rmap.is_group(path)
-            it.setText(0, ("● " if scr.get("bp") else "") + ("⧉ " if group else "") + name)
+            it.setText(0, ("● " if scr.get("bp") else "") + ("⧉ " if group else "↗ " if scr.get("alone") else "")
+                       + name)
             w = self.rmap.witness(path)
             it.setText(1, "grupo" if group else f"✓ {len(w['samples'])}" if w else "—")
             here = path == self.here
@@ -837,6 +843,10 @@ class Overlay(QObject):
         p.chk_group.setChecked(self.rmap.is_group(path))
         p.chk_group.setEnabled(path != "/")
         p.chk_group.blockSignals(False)
+        p.chk_alone.blockSignals(True)
+        p.chk_alone.setChecked(self.rmap.is_alone(path))
+        p.chk_alone.setVisible(bool(self.rmap._groups_raw(path)))
+        p.chk_alone.blockSignals(False)
         self._wit_label()
         p.btn_del.setEnabled(path != "/")
 
@@ -963,6 +973,18 @@ class Overlay(QObject):
             self._log(f"{path} ahora es grupo: crea sus pestañas como hijas (+ Ruta), cada una con su testigo. "
                       "El tap de cada pestaña vale desde cualquier hija.")
         self.changed(witness=True)
+
+    def toggle_alone(self, on):
+        path = self.sel
+        try:
+            self.rmap.set_alone(path, on)
+        except ValueError as exc:
+            self._log(str(exc))
+            return
+        if on:
+            self._log(f"{path} es pantalla aparte: pon su regreso (la flecha ←) en 'Salidas' y su testigo en algo "
+                      "fijo de esa pantalla.")
+        self.changed()
 
     def toggle_bp(self):
         scr = self.rmap.screens.setdefault(self.sel, {})

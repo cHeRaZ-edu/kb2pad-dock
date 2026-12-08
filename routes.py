@@ -119,8 +119,26 @@ class RouteMap:
         kids = {p for p in self.screens if parent_of(p) == path}
         self.exits = [e for e in self.exits if not (e["from"] in kids and e["to"] == path)]
 
-    def groups_above(self, path):
-        """Grupos que contienen a path (el mas cercano primero)."""
+    def is_alone(self, path):
+        return bool((self.screens.get(path) or {}).get("alone"))
+
+    def set_alone(self, path, on):
+        """Pantalla aparte: es hija de un grupo (se entra desde cualquier pestaña, ej. el libro de reflexiones),
+        pero su pantalla ya no tiene las pestañas: no usa las salidas del grupo. Su regreso (la flecha) vuelve
+        al grupo, a la pestaña de donde saliste."""
+        scr = self.screens.setdefault(path, {})
+        if not on:
+            scr.pop("alone", None)
+            return
+        group = next((g for g in self._groups_raw(path)), None)
+        if group is None:
+            raise ValueError(f"{path} no esta dentro de un grupo")
+        scr["alone"] = True
+        if not self.exits_from(path):
+            self.exits.append({"id": self._new_id(), "from": path, "to": group, "type": "tap", "pos": [0.95, 0.05],
+                               "press": "tap", "wait": 4.0, "delay": DELAY})
+
+    def _groups_raw(self, path):
         out, p = [], parent_of(path)
         while p is not None:
             if self.is_group(p):
@@ -128,8 +146,21 @@ class RouteMap:
             p = parent_of(p)
         return out
 
+    def groups_above(self, path):
+        """Grupos cuyas salidas valen desde path (el mas cercano primero). Una pantalla aparte corta la
+        herencia: ni ella ni sus hijas usan las pestañas de los grupos de arriba."""
+        out, p = [], path
+        while p is not None:
+            if self.is_alone(p):
+                break
+            p = parent_of(p)
+            if p is not None and self.is_group(p):
+                out.append(p)
+        return out
+
     def in_group(self, group, path):
-        return bool(path) and path.startswith(group.rstrip("/") + "/")
+        """path es una pestaña (o hija de una pestaña) del grupo; las pantallas aparte no cuentan."""
+        return bool(path) and path.startswith(group.rstrip("/") + "/") and group in self.groups_above(path)
 
     def lands_in(self, to, sid):
         """¿Reconocer sid cuenta como haber llegado a to? (a un grupo se llega en cualquiera de sus hijas)"""

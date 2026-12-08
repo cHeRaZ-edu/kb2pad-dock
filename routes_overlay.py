@@ -1118,6 +1118,8 @@ class Overlay(QObject):
 
         def run():
             try:
+                if not self.touch.ready.wait(20):           # el overlay acaba de abrir: esperar los toques
+                    raise SETS.SetError("los toques no conectaron")
                 (job.save if what == "set_save" else job.apply)(name)
             except SETS.SetError as exc:
                 self.b.log.emit(f"Set '{name}': {exc}")

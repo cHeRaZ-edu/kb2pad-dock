@@ -3874,10 +3874,12 @@ class MainWindow(QMainWindow):
 
     def _set_cmd(self, cmd):
         if not self.routes.running():
-            if cmd.get("cmd") != "set_stop":
-                QMessageBox.information(self, "Sets", "Abre primero el overlay de rutas (el que ve el juego y toca).")
-            return
-        self.routes.send(cmd)
+            if cmd.get("cmd") == "set_stop":
+                return
+            self.open_routes()                        # el overlay es el que ve el juego y toca: se abre solo
+            if not self.routes.running():
+                return                                # (no se pudo: el juego esta cerrado, ya se aviso)
+        self.routes.send(cmd)                         # si apenas arranco, la orden espera en su stdin
 
     def _routes_closed(self):
         if self.engine_running():

@@ -93,8 +93,8 @@ class MHOutlandersTab(QWidget):
 
         g = QGroupBox("Sets (arma + armaduras del aventurero seleccionado)")
         gl = QVBoxLayout(g)
-        info = QLabel("Primera version, sin OCR: el nombre de cada pieza se compara como imagen. Necesita el "
-                      "<b>overlay abierto</b> y la pantalla de pieza calibrada (overlay → Editar → 'Pantalla de "
+        info = QLabel("Primera version, sin OCR: el nombre de cada pieza se compara como imagen. Usa el overlay "
+                      "(si esta cerrado se abre solo) y la pantalla de pieza calibrada (overlay → Editar → 'Pantalla de "
                       "pieza'). Despues: aventurero, reflexiones, camarada y rostros.")
         info.setWordWrap(True)
         gl.addWidget(info)

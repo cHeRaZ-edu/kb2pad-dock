@@ -12,15 +12,19 @@ Pantalla de pieza (las 6 tienen el mismo diseño), se calibra una vez en el over
 
 Guardar: por cada pieza, ruta a su pantalla; al entrar el panel ya muestra la equipada. Se guardan su
 titulo, su linea "Equipado en" y la miniatura de la primera celda (la equipada sale primero).
-Aplicar: por cada pieza, ruta a su pantalla. Si el titulo ya coincide, se deja. Si no, se tocan las celdas
-en orden de parecido con la miniatura hasta que el titulo coincida, se toca Equipar y se confirma con
-"Equipado en". Si no esta en lo visible, scroll y otra vez.
+Aplicar: por cada pieza, ruta a su pantalla. Si el titulo ya coincide, se deja. Si no, se escanea toda la
+cuadricula sin tocar (miniatura en color y bordes, sin las esquinas: retrato de quien la trae, pulgar,
+rareza, elemento); solo se toca la celda parecida y se confirma con el titulo, luego Equipar y "Equipado en".
+Si en lo visible no hay ninguna parecida, scroll y otra vez.
 
 Limitacion conocida: si mejoraste la pieza (IV -> V) el titulo cambia y ya no coincide.
 """
 import datetime
 import random
 import time
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage
 
 import config as C
 import macros as M
@@ -35,6 +39,7 @@ LAYOUT_KEYS = [("title", "Titulo", "rect"), ("equipped", "'Equipado en…'", "re
 
 TITLE_THR = 0.90            # el mismo nombre da ~0.95+; otra pieza < 0.4 (con tus capturas)
 EQUIPPED_THR = 0.80
+THUMB_THR = 0.60            # miniatura: la correcta da ~0.75-0.85, las demas ~0.4-0.65
 SCREEN_WAIT = 0.7           # al entrar a la pantalla de pieza (animacion)
 CELL_WAIT = 0.55            # tras tocar una celda, el panel cambia
 MAX_SCROLLS = 8
@@ -79,11 +84,11 @@ def layout_missing(data):
     return [label for key, label, _kind in LAYOUT_KEYS if not data["layout"].get(key)]
 
 
-def cell_rects(layout):
+def cell_rects(layout, pad=0.06):
+    """Rectangulos de las celdas visibles (pad: un poco hacia adentro, sin el marco)."""
     x0, y0, x1, y1 = layout["grid"]
     cols, rows = int(layout.get("cols", 3)), int(layout.get("rows", 3))
     w, h = (x1 - x0) / cols, (y1 - y0) / rows
-    pad = 0.06                                  # un poco hacia adentro: sin el marco de la celda
     return [[x0 + c * w + w * pad, y0 + r * h + h * pad, x0 + (c + 1) * w - w * pad, y0 + (r + 1) * h - h * pad]
             for r in range(rows) for c in range(cols)]
 
@@ -107,16 +112,108 @@ def score(frame, w):
     return M.best_score(ms, M.prepare(M.search_grid(frame, w), gw, gh, w.get("filter")), w["size"])
 
 
+# ---------- miniaturas: solo el dibujo de la pieza, en color, sin las esquinas
+TW, TH = 28, 32
+SHIFT = 2                   # tolera que la celda este corrida +/- 2 pixeles de la miniatura
+
+
+def _keep(x, y):
+    fx, fy = (x + 0.5) / TW, (y + 0.5) / TH
+    if fx < 0.30 and fy < 0.30:
+        return False        # elemento (armas)
+    if fx > 0.66 and fy < 0.34:
+        return False        # retrato de quien la trae puesta
+    if fx < 0.34 and fy > 0.70:
+        return False        # pulgar
+    if fx > 0.42 and fy > 0.74:
+        return False        # rareza
+    return True
+
+
+MASK = [(x, y) for y in range(TH) for x in range(TW) if _keep(x, y)]
+
+
+def _channels(frame, rect, w, h):
+    img = M._crop(frame, M._px_rect(frame, rect)).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                                          Qt.TransformationMode.SmoothTransformation)
+    img = img.convertToFormat(QImage.Format.Format_RGB888)
+    bpl = img.bytesPerLine()
+    raw = bytes(img.constBits().asarray(bpl * h))
+    ch = ([], [], [])
+    for y in range(h):
+        row = raw[y * bpl:y * bpl + 3 * w]
+        ch[0].extend(row[0::3])
+        ch[1].extend(row[1::3])
+        ch[2].extend(row[2::3])
+    return ch
+
+
+def _feats(ch, w, h, dx=0, dy=0):
+    """(color, bordes) de la zona sin esquinas, desplazada dx, dy dentro de una zona mas grande."""
+    col, edge = [], []
+    hps = [M.highpass(c, w, h) for c in ch]
+    for c, hp in zip(ch, hps):
+        for x, y in MASK:
+            i = (y + dy) * w + (x + dx)
+            col.append(c[i])
+            edge.append(hp[i])
+    return col, edge
+
+
 def thumb(frame, rect):
-    """Miniatura de una celda en gris (para ordenar candidatas)."""
-    return M.gray(M._crop(frame, M._px_rect(frame, rect)), 24, 28)
+    """Miniatura guardada de una pieza (exacta, sin margen)."""
+    col, edge = _feats(_channels(frame, rect, TW, TH), TW, TH)
+    return {"col": col, "edge": edge}
 
 
-def ncc(a, b):
-    pa, pb = M._prep(a), M._prep(b)
-    if not pa or not pb:
+def cell_score(frame, rect, saved):
+    """Parecido (-1..1) de una celda con la miniatura guardada: color + bordes, buscando +/- SHIFT."""
+    x0, y0, x1, y1 = rect
+    cw, ch_ = (x1 - x0) / TW, (y1 - y0) / TH
+    big = [x0 - SHIFT * cw, y0 - SHIFT * ch_, x1 + SHIFT * cw, y1 + SHIFT * ch_]
+    w, h = TW + 2 * SHIFT, TH + 2 * SHIFT
+    chans = _channels(frame, big, w, h)
+    hps = [M.highpass(c, w, h) for c in chans]
+    pc, pe = M._prep(saved["col"]), M._prep(saved["edge"])
+    if not pc or not pe:
         return -1.0
-    return sum(x * y for x, y in zip(pa, pb))
+    best = -1.0
+    for dy in range(2 * SHIFT + 1):
+        for dx in range(2 * SHIFT + 1):
+            col, edge = [], []
+            for c, hp in zip(chans, hps):
+                for x, y in MASK:
+                    i = (y + dy) * w + (x + dx)
+                    col.append(c[i])
+                    edge.append(hp[i])
+            qc, qe = M._prep(col), M._prep(edge)
+            if not qc or not qe:
+                continue
+            sc = (sum(a * b for a, b in zip(pc, qc)) + sum(a * b for a, b in zip(pe, qe))) / 2
+            best = max(best, sc)
+    return best
+
+
+def selected_cell(frame, layout):
+    """La celda con el borde amarillo (la seleccionada al entrar = la equipada). Si no se distingue,
+    la primera (el juego pone la equipada primero)."""
+    vals = []
+    for rect in cell_rects(layout, pad=0.0):
+        img = M._crop(frame, M._px_rect(frame, rect)).scaled(40, 46).convertToFormat(QImage.Format.Format_RGB888)
+        bpl = img.bytesPerLine()
+        raw = bytes(img.constBits().asarray(bpl * 46))
+        tot = n = 0
+        for y in range(46):
+            for x in range(40):
+                if 3 <= x < 37 and 3 <= y < 43:
+                    continue
+                r, g, b = raw[y * bpl + 3 * x:y * bpl + 3 * x + 3]
+                tot += (r + g) / 2 - b + 0.3 * (r + g + b) / 3
+                n += 1
+        vals.append(tot / n)
+    best = max(range(len(vals)), key=vals.__getitem__)
+    rest = sorted(vals, reverse=True)[1] if len(vals) > 1 else 0
+    return best if vals[best] - rest >= 12 else 0
 
 
 def same_area(a, b):
@@ -176,9 +273,10 @@ class SetJob:
                 continue
             self._goto(label, route)
             f = self.frames()
+            sel = selected_cell(f, L)
             pieces[key] = {"title": grab(f, L["title"]), "equipped": grab(f, L["equipped"]),
-                           "thumb": thumb(f, cells[0])}
-            self.log(f"  {label}: guardada")
+                           "thumb2": thumb(f, cells[sel])}
+            self.log(f"  {label}: guardada (miniatura de la celda {sel + 1})")
         if not pieces:
             raise SetError("no se guardo ninguna pieza")
 
@@ -217,37 +315,45 @@ class SetJob:
         return result
 
     def _find_and_equip(self, label, piece, L):
+        """Escanea la cuadricula sin tocar: solo se toca la celda que se parece a la miniatura y se confirma
+        con el titulo. Si en lo visible no hay ninguna parecida, scroll."""
+        if "thumb2" not in piece:
+            return False, "set guardado con una version vieja: vuelve a guardarlo"
         cells = cell_rects(L)
-        tried = 0
+        tapped = 0
         for page in range(MAX_SCROLLS + 1):
             self._check()
             f = self.frames()
             area = M.gray(M._crop(f, M._px_rect(f, L["grid"])), 32, 32)
-            order = sorted(range(len(cells)), key=lambda i: ncc(thumb(f, cells[i]), piece["thumb"]), reverse=True)
-            for n, i in enumerate(order):
+            self.status(f"{label}: revisando la cuadricula (pagina {page + 1})")
+            scores = [cell_score(f, c, piece["thumb2"]) for c in cells]
+            order = sorted(range(len(cells)), key=scores.__getitem__, reverse=True)
+            self.log(f"  {label}: pagina {page + 1}, mejor celda {order[0] + 1} ({scores[order[0]]:.2f})")
+            for i in [i for i in order if scores[i] >= THUMB_THR][:3]:
                 self._check()
-                tried += 1
-                self.status(f"{label}: probando celda {n + 1}/{len(order)} (pagina {page + 1})")
+                tapped += 1
+                self.status(f"{label}: celda {i + 1} se parece ({scores[i]:.2f}), la reviso")
                 self.touch.tap(center(cells[i]), jitter=0.004)
                 self._sleep(CELL_WAIT)
                 t = score(self.frames(), piece["title"])
                 if t < TITLE_THR:
+                    self.log(f"    celda {i + 1}: el titulo no coincide ({t:.2f})")
                     continue
-                self.log(f"  {label}: la encontre (titulo {t:.2f}); Equipar")
+                self.log(f"  {label}: es la celda {i + 1} (titulo {t:.2f}); Equipar")
                 self.touch.tap(L["equip"], jitter=0.004)
                 self._sleep(0.9)
                 e = score(self.frames(), piece["equipped"])
                 if e >= EQUIPPED_THR:
                     return True, ""
                 return False, f"toque Equipar pero no veo 'Equipado en' ({e:.2f})"
-            # nada en lo visible: scroll hacia abajo (arrastre lento, sin inercia)
+            # nada parecido en lo visible: scroll hacia abajo (arrastre lento, sin inercia)
             self.status(f"{label}: scroll ({page + 1})")
             self._swipe(L["grid"])
             self._sleep(0.5)
             f2 = self.frames()
             if same_area(area, M.gray(M._crop(f2, M._px_rect(f2, L["grid"])), 32, 32)):
                 break                                   # ya no se mueve: fin del inventario
-        return False, f"no la encontre ({tried} celdas)"
+        return False, f"no la encontre ({page + 1} paginas, {tapped} revisadas)"
 
     def _swipe(self, grid):
         x0, y0, x1, y1 = grid

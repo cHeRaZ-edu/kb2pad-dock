@@ -135,7 +135,8 @@ class MHOutlandersTab(QWidget):
         for path in rmap.paths():
             w = rmap.witness(path)
             n = len(rmap.exits_from(path))
-            it = QTreeWidgetItem([path, f"✓ {len(w['samples'])}" if w else "—", str(n)])
+            it = QTreeWidgetItem([path, "grupo" if rmap.is_group(path) else f"✓ {len(w['samples'])}" if w else "—",
+                                  str(n)])
             parent = R.parent_of(path)
             if parent in items:
                 items[parent].addChild(it)
@@ -144,7 +145,7 @@ class MHOutlandersTab(QWidget):
             items[path] = it
         self.tree.expandAll()
         total = len(rmap.screens)
-        blind = sum(1 for p in rmap.screens if not rmap.witness(p))
+        blind = sum(1 for p in rmap.screens if not rmap.witness(p) and not rmap.is_group(p))
         self.lbl.setText(f"{total} ruta(s), {blind} sin testigo (a ciegas). Archivo: {DATA_PATH}"
                          if total > 1 else "Todavia no hay rutas: abre el overlay con el juego abierto.")
 

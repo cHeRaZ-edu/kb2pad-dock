@@ -35,6 +35,16 @@ Una ruta sin testigo se recorre **a ciegas**: toca, espera un momento fijo y sup
 7. **Rutas anidadas:** selecciona `/menu` → **+ Ruta** → `aventureros` y te queda `/menu/aventureros`.
 8. **+ Salida** sirve para conectar pantallas que no son padre e hija. Por ejemplo `/brigada/multijugador` → `/`, con el botón que te regresa al mundo.
 
+## Grupos (pantallas que abren en su última pestaña)
+
+Al tocar *Aventureros*, el juego abre la última pestaña que usaste: Atributo, Equipamiento… Por eso `/menu/aventureros` no es una pantalla, sino un **grupo**, como `Route::group`.
+
+1. Selecciona `/menu/aventureros` y, en modo edición, marca **Grupo**. Su testigo se quita, porque el grupo no tiene pantalla propia.
+2. Crea una hija por pestaña: `atributos`, `equipo`… Cada una tiene su testigo, que es la ruta escrita arriba a la izquierda. Su punto es el **icono de su pestaña** en la columna derecha.
+3. Las salidas del grupo (las pestañas y el regreso al menú) se pueden usar desde **cualquier** hija. En la lista aparecen como "(del grupo)".
+
+Al pedir `/menu/aventureros/equipo`, toca Aventureros, mira en qué pestaña cayó y, si no es Equipo, toca la pestaña. Al pedir solo `/menu/aventureros`, le basta con caer en cualquier pestaña.
+
 ## Depurador
 
 Selecciona la ruta destino en el navbar y usa estas teclas:

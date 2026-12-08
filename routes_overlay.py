@@ -22,7 +22,7 @@ import time
 
 from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QShortcut
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QInputDialog,
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QInputDialog,
                              QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -480,6 +480,12 @@ class Panel(QWidget):
         for b in (self.btn_add, self.btn_exit, self.btn_del):
             row.addWidget(b)
         el.addLayout(row)
+        self.chk_group = QCheckBox("Grupo: abre en su ultima pestaña (sin pantalla propia)")
+        self.chk_group.setToolTip("Como Route::group. Ej. /menu/aventureros: al tocar Aventureros el juego te deja "
+                                  "en la ultima pestaña que usaste (atributos, equipo...). Las pantallas reales son "
+                                  "las hijas; sus pestañas y el regreso se pueden usar desde cualquier hija.")
+        self.chk_group.toggled.connect(ctl.toggle_group)
+        el.addWidget(self.chk_group)
 
         g = QGroupBox("Salidas")
         self.g_exits = g
@@ -786,9 +792,10 @@ class Overlay(QObject):
             path = it.data(0, Qt.ItemDataRole.UserRole)
             scr = self.rmap.screens.get(path) or {}
             name = "/" if path == "/" else "/" + path.rsplit("/", 1)[1]
-            it.setText(0, ("● " if scr.get("bp") else "") + name)
+            group = self.rmap.is_group(path)
+            it.setText(0, ("● " if scr.get("bp") else "") + ("⧉ " if group else "") + name)
             w = self.rmap.witness(path)
-            it.setText(1, f"✓ {len(w['samples'])}" if w else "—")
+            it.setText(1, "grupo" if group else f"✓ {len(w['samples'])}" if w else "—")
             here = path == self.here
             f = it.font(0)
             f.setBold(here)
@@ -812,6 +819,8 @@ class Overlay(QObject):
         rows = [(e, f"⇢ entrada desde {e['from']}") for e in entries]
         rows += [(e, ("⇠ regreso a " if e["to"] == R.parent_of(path) else "→ ") + e["to"])
                  for e in self.rmap.exits_from(path)]
+        for g in self.rmap.groups_above(path):        # pestañas y regreso del grupo: valen desde aqui
+            rows += [(e, f"↥ {e['to']}  (del grupo)") for e in self.rmap.exits_from(g) if e["to"] != path]
         first = None
         for e, label in rows:
             kind = "Atras" if e["type"] == "back" else "tap"
@@ -824,12 +833,24 @@ class Overlay(QObject):
         if first is not None:
             p.exits.setCurrentItem(first)
         self.select_exit(p.current_exit())
+        p.chk_group.blockSignals(True)
+        p.chk_group.setChecked(self.rmap.is_group(path))
+        p.chk_group.setEnabled(path != "/")
+        p.chk_group.blockSignals(False)
         self._wit_label()
         p.btn_del.setEnabled(path != "/")
 
     def _wit_label(self, now=None):
         w = self.rmap.witness(self.sel)
         p = self.panel
+        group = self.rmap.is_group(self.sel)
+        p.btn_draw.setEnabled(not group)
+        if group:
+            p.lbl_wit.setText("Es un grupo: no tiene pantalla propia, se reconoce por sus rutas hijas "
+                              "(ponle testigo a cada una).")
+            p.btn_sample.setEnabled(False)
+            p.btn_clear.setEnabled(False)
+            return
         if not w:
             p.lbl_wit.setText("Sin testigo: a esta ruta se llega a ciegas. Abre la pantalla en el juego y "
                               "presiona Dibujar.")
@@ -856,11 +877,13 @@ class Overlay(QObject):
             p.spin_delay.setValue(float(e.get("delay", R.DELAY)))
             for w in (p.cmb_type, p.spin_wait, p.spin_delay):
                 w.blockSignals(False)
+            where = (f"cualquier pestaña de {e['from']} (grupo)" if self.rmap.is_group(e["from"]) else
+                     f"la pantalla {e['from']}")
             if e["type"] == "tap":
-                p.lbl_exit.setText(f"Este tap se hace en la pantalla {e['from']}. Arrastra (o haz clic) el punto "
-                                   "verde sobre el juego para moverlo.")
+                p.lbl_exit.setText(f"Este tap se hace en {where}. Arrastra (o haz clic) el punto verde sobre el "
+                                   "juego para moverlo.")
             else:
-                p.lbl_exit.setText(f"Tecla Atras de Android estando en {e['from']}.")
+                p.lbl_exit.setText(f"Tecla Atras de Android estando en {where}.")
         else:
             p.lbl_exit.setText("")
         self.canvas.update()
@@ -928,6 +951,18 @@ class Overlay(QObject):
         if e:
             self.save()
             self._log(f"Punto {e['from']} → {e['to']}: ({e['pos'][0]:.3f}, {e['pos'][1]:.3f})")
+
+    def toggle_group(self, on):
+        path = self.sel
+        try:
+            self.rmap.set_group(path, on)
+        except ValueError as exc:
+            self._log(str(exc))
+            return
+        if on:
+            self._log(f"{path} ahora es grupo: crea sus pestañas como hijas (+ Ruta), cada una con su testigo. "
+                      "El tap de cada pestaña vale desde cualquier hija.")
+        self.changed(witness=True)
 
     def toggle_bp(self):
         scr = self.rmap.screens.setdefault(self.sel, {})

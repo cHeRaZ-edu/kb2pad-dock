@@ -86,16 +86,60 @@ class RouteMap:
         return sorted(self.screens, key=lambda p: [s for s in p.split("/") if s])
 
     def add_route(self, parent, name):
-        """Nueva pantalla hija + su salida de entrada (tap) y de regreso (Atras). Regresa la ruta."""
+        """Nueva pantalla hija + su salida de entrada (tap) y de regreso (Atras). Regresa la ruta.
+        Hija de un grupo: la entrada es la pestaña (se puede tocar desde cualquier hermana) y el regreso
+        va al padre del grupo (Atras cierra toda la pantalla, no solo la pestaña)."""
         path = join(parent, name)
         if path in self.screens or path == "/":
             raise ValueError(f"ya existe {path}")
         self.screens[path] = {}
         self.exits.append({"id": self._new_id(), "from": parent, "to": path, "type": "tap", "pos": [0.5, 0.5],
                            "press": "tap", "wait": 4.0, "delay": DELAY})
-        self.exits.append({"id": self._new_id(), "from": path, "to": parent, "type": "back", "pos": [0.95, 0.05],
-                           "press": "tap", "wait": 4.0, "delay": DELAY})
+        if not self.is_group(parent):
+            self.exits.append({"id": self._new_id(), "from": path, "to": parent, "type": "back",
+                               "pos": [0.95, 0.05], "press": "tap", "wait": 4.0, "delay": DELAY})
         return path
+
+    # ---------- grupos (como Route::group): una pantalla que abre en su ultima pestaña
+    def is_group(self, path):
+        return bool((self.screens.get(path) or {}).get("group"))
+
+    def set_group(self, path, on):
+        """Grupo: no tiene pantalla propia; entrar te deja en cualquiera de sus hijas (la ultima pestaña que
+        usaste). Sus salidas (las pestañas y el regreso) valen desde cualquier hija."""
+        if path == "/":
+            raise ValueError("la raiz no puede ser grupo")
+        scr = self.screens.setdefault(path, {})
+        if not on:
+            scr.pop("group", None)
+            return
+        scr["group"] = True
+        scr.pop("witness", None)
+        # el regreso de cada hija era "volver al grupo": ahora lo da el grupo (heredado), se quitan
+        kids = {p for p in self.screens if parent_of(p) == path}
+        self.exits = [e for e in self.exits if not (e["from"] in kids and e["to"] == path)]
+
+    def groups_above(self, path):
+        """Grupos que contienen a path (el mas cercano primero)."""
+        out, p = [], parent_of(path)
+        while p is not None:
+            if self.is_group(p):
+                out.append(p)
+            p = parent_of(p)
+        return out
+
+    def in_group(self, group, path):
+        return bool(path) and path.startswith(group.rstrip("/") + "/")
+
+    def lands_in(self, to, sid):
+        """¿Reconocer sid cuenta como haber llegado a to? (a un grupo se llega en cualquiera de sus hijas)"""
+        return sid == to or (sid is not None and self.is_group(to) and self.in_group(to, sid))
+
+    def can_see(self, path):
+        """Hay forma de reconocer que llegaste: testigo propio o (grupo) el de alguna hija."""
+        if self.witness(path):
+            return True
+        return self.is_group(path) and any(self.witness(p) for p in self.screens if self.in_group(path, p))
 
     def add_exit(self, frm, to, kind="tap"):
         e = {"id": self._new_id(), "from": frm, "to": to, "type": kind, "pos": [0.5, 0.5], "press": "tap",
@@ -118,8 +162,14 @@ class RouteMap:
     def exit(self, eid):
         return next((e for e in self.exits if e["id"] == eid), None)
 
-    def exits_from(self, path):
-        return [e for e in self.exits if e["from"] == path]
+    def exits_from(self, path, inherited=False):
+        """Salidas de path; con inherited, tambien las de los grupos que lo contienen (pestañas, regreso)."""
+        own = [e for e in self.exits if e["from"] == path]
+        if not inherited:
+            return own
+        for g in self.groups_above(path):
+            own += [e for e in self.exits if e["from"] == g and e["to"] != path]
+        return own
 
     # ---------- testigos
     def witness(self, path):
@@ -153,20 +203,20 @@ class RouteMap:
     # ---------- camino
     def route(self, start, goal):
         """Salidas del camino mas corto de start a goal (BFS), [] si ya estas, None si no hay."""
-        if start == goal:
+        if self.lands_in(goal, start):
             return []
-        prev, q = {start: None}, deque([start])
+        prev, q = {start: None}, deque([start])          # nodo -> (nodo anterior, salida)
         while q:
             cur = q.popleft()
-            for e in self.exits_from(cur):
+            for e in self.exits_from(cur, inherited=True):
                 if e["to"] in prev:
                     continue
-                prev[e["to"]] = e
+                prev[e["to"]] = (cur, e)
                 if e["to"] == goal:
                     path, s = [], goal
                     while prev[s] is not None:
-                        path.append(prev[s])
-                        s = prev[s]["from"]
+                        path.append(prev[s][1])
+                        s = prev[s][0]
                     return path[::-1]
                 q.append(e["to"])
         return None
@@ -278,9 +328,9 @@ class Runner:
         for _ in range(40):
             self._check_stop()
             cur, score, scores = self._look()
-            if cur == goal:
-                self.h.log(f"Llegue a {goal}.")
-                self._state(stack=[goal], at=goal, phase="listo")
+            if self.rmap.lands_in(goal, cur):
+                self.h.log(f"Llegue a {goal}" + (f" ({cur})." if cur != goal else "."))
+                self._state(stack=[cur], at=cur, phase="listo")
                 return
             if cur is None:
                 if not self.rec.ms:
@@ -356,7 +406,7 @@ class Runner:
             self._pause("Fase: espera", phase="espera", **info)
         t0 = time.monotonic()
         arrived, score, retried = False, None, False
-        if self.rmap.witness(to):
+        if self.rmap.can_see(to):
             limit = float(e.get("wait", 4.0))
             since = None                              # desde cuando coincide el destino
             time.sleep(random.uniform(0.25, 0.45))
@@ -366,7 +416,7 @@ class Runner:
                 sid, score, sc = self.rec.identify(img)
                 self.h.where(sid, score, sid is not None, sc)
                 now = time.monotonic()
-                if sid == to:
+                if self.rmap.lands_in(to, sid):
                     since = since or now
                     if now - since >= SETTLE_S:      # estable: ya no esta a media animacion
                         arrived = True
@@ -374,7 +424,8 @@ class Runner:
                 else:
                     since = None
                     # el tap no entro (seguimos en el origen reconocido): se repite una vez
-                    if not retried and sid == frm and self.rmap.witness(frm) and now - t0 >= RETRY_S:
+                    if not retried and sid is not None and (sid == frm or self.rmap.lands_in(frm, sid)) \
+                            and now - t0 >= RETRY_S:
                         retried = True
                         self.h.log(f"    sigo en {frm}: repito el {'Atras' if e['type'] == 'back' else 'tap'}")
                         act()

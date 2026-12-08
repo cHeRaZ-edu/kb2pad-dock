@@ -692,6 +692,8 @@ def main(argv=None):
                     elif cmd in ("debug on", "debug off"):
                         mapper.debug = cmd.endswith("on")
                         log("Debug de teclas " + ("activado" if mapper.debug else "desactivado"))
+                    elif cmd in ("pause on", "pause off"):
+                        mapper.set_enabled(cmd.endswith("off"))
                     elif cmd == "touch on":
                         mapper.touch.connect()
                     elif cmd == "touch off":

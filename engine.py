@@ -9,7 +9,7 @@ Normalmente lo lanza app.py. Para usarlo solo:
     sudo python engine.py --config ~/.config/kb2pad/config.json [--debug]
 
 Comandos por stdin (uno por linea): reload | debug on | debug off | focus on | focus off |
-touch on | touch off | vis <i> 1|0|- | quit
+touch on | touch off | vis <i> 1|0|- | pause on | pause off | quit
 ("focus on" = la ventana del juego tiene el foco: la GUI lo avisa para activar el escudo del teclado)
 ("touch on" = el juego ya esta abierto: conecta los toques en pantalla, si estan activados)
 Si stdin es una tuberia y se cierra, el motor termina (asi la GUI lo apaga aunque corra como root).
@@ -274,6 +274,8 @@ def main(argv=None):
                             log("Debug de teclas " + ("activado" if mapper.debug else "desactivado"))
                         elif cmd in ("focus on", "focus off"):
                             game_focused = cmd.endswith("on")
+                        elif cmd in ("pause on", "pause off"):
+                            mapper.set_enabled(cmd.endswith("off"))
                         elif cmd == "touch on":
                             mapper.touch.connect()
                         elif cmd == "touch off":

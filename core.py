@@ -285,6 +285,19 @@ class Mapper:
         self.last_tick = time.monotonic()
 
     # ---------- modos ----------
+    def set_enabled(self, on):
+        """Pausa/reanuda desde la GUI (el overlay de rutas pausa el control mientras editas)."""
+        if self.enabled == on:
+            return
+        self.enabled = on
+        self.release_all()
+        if self.mouselook:
+            self.set_mouselook(False)
+        else:
+            self.update_grab()
+            self.push()
+        log("ACTIVO" if on else "PAUSADO")
+
     def release_all(self):
         self.pressed.clear()
         self.consumed.clear()

@@ -1,0 +1,62 @@
+# Rutas de MH Outlanders (experimental)
+
+Esta pestaña (**MH Outlanders → Navegación**) es exclusiva de Monster Hunter Outlanders. Sirve para mover el juego entre pantallas con rutas, como en Express o Laravel. Más adelante los sets las van a usar para llegar a la pantalla del aventurero.
+
+## Ideas
+
+| Web | Aquí |
+|---|---|
+| Ruta `/menu/aventureros` | Una pantalla del juego. `/` es la aldea o el mundo. |
+| Controlador | La **salida**: un tap (o la tecla Atrás) que lleva de una pantalla a otra. |
+| `redirect()->back()` | La salida de **regreso** que se crea con cada ruta (por defecto, la tecla Atrás). |
+| Middleware | El **testigo**: una zona de la pantalla (un icono o la ruta escrita arriba a la izquierda) que confirma que llegaste. |
+
+No importa el camino por el que llegaste. Primero se reconoce la pantalla actual con los testigos, luego se busca el camino de salidas más corto y se recorre. Si te mueves a mano, la siguiente vez se ubica solo. Si no reconoce la pantalla, presiona Atrás hasta 3 veces.
+
+Una ruta sin testigo se recorre **a ciegas**: toca, espera un momento fijo y supone que llegó.
+
+## Uso
+
+1. Abre el juego (**Iniciar juego**) y luego **Abrir overlay de rutas**. El control se pausa mientras el overlay está abierto.
+2. Aparecen dos cosas:
+   - **Encima del juego:** un lienzo con borde punteado.
+   - **Al lado:** el panel, con el navbar de rutas.
+3. **Ctrl+clic** manda un tap al juego y **Ctrl+arrastrar** desliza. Así te mueves por el juego sin cerrar el overlay.
+4. **Crear `/menu`:**
+   1. Selecciona `/` y presiona **+ Ruta** → `menu`.
+   2. Con el juego en la aldea, arrastra (o haz clic) el **punto verde** sobre el botón del menú.
+   3. Prueba con **▶ Probar**.
+   4. En **Salidas de /menu**, el regreso viene con *Atrás de Android*. Si el juego no responde a esa tecla, cámbialo a *Tap* y coloca el punto en la X.
+5. **Testigo:** con el juego en esa pantalla, presiona **Dibujar** y arrastra un rectángulo sobre algo que solo esa pantalla tenga.
+   - Si la pantalla tiene la ruta escrita arriba a la izquierda (`Aventurero/Equipamiento`), usa esa franja.
+   - Puedes sumar hasta 4 muestras con **+ Muestra**. Con fondos distintos reconoce mejor.
+   - Arriba del panel, **Aquí:** muestra la pantalla que reconoce en vivo y su puntaje.
+6. **Rutas anidadas:** selecciona `/menu` → **+ Ruta** → `aventureros` y te queda `/menu/aventureros`.
+7. **+ Salida** sirve para conectar pantallas que no son padre e hija. Por ejemplo `/brigada/multijugador` → `/`, con el botón que te regresa al mundo.
+
+## Depurador
+
+Selecciona la ruta destino en el navbar y usa estas teclas:
+
+- **F8 ▶ Ir / Continuar:** corre hasta llegar o hasta un breakpoint. Doble clic en el navbar hace lo mismo.
+- **F10 ⤼ Paso:** ejecuta una salida (un segmento) y se detiene.
+- **F11 ⤓ Fase:** recorre las fases de cada salida:
+  - *antes:* el middleware del origen.
+  - *controlador:* muestra con un círculo rojo dónde va a tocar.
+  - *espera*
+  - *después:* ¿llegó?
+- **Shift+F5:** detener.
+- **● Break:** marca una ruta. Al correr, se detiene al llegar ahí.
+
+Si una salida falla (no llegó o no reconoce la pantalla), **se pausa en ese punto** en lugar de abortar. Puedes mover el punto, volver a capturar el testigo o moverte con Ctrl+clic. Luego sigue con F8 y vuelve a ubicarse.
+
+## Detalles
+
+- Las rutas se guardan en `mh_outlanders_rutas.json`, dentro de la carpeta de config. Se pueden exportar e importar desde la pestaña.
+- **Captura:**
+  - Se lee la ventana de scrcpy, igual que el reconocimiento de iconos. En Linux necesita X11/XWayland ("Forzar X11").
+  - En Windows el overlay se oculta de la captura.
+  - Si la ventana no se puede leer, usa `adb screencap`, que es más lento.
+- **Taps:** salen por un scrcpy-server propio.
+  - Los de las rutas llevan un poco de ruido.
+  - Los de Ctrl+clic y ▶ Probar van exactos.

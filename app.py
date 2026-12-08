@@ -2336,6 +2336,51 @@ class HudClient:
         self.wanted = False
 
 
+class RoutesClient:
+    """Lanza el overlay de rutas (app.py --routes / kb2pad.exe --routes) y le pasa su config por stdin."""
+
+    def __init__(self, parent, log, on_closed):
+        self.log, self.on_closed = log, on_closed
+        self.proc = QProcess(parent)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._out)
+        self.proc.finished.connect(self._finished)
+        no_console(self.proc)
+
+    def running(self):
+        return self.proc.state() != QProcess.ProcessState.NotRunning
+
+    def start(self, cfg):
+        args = ([] if FROZEN else ["-u", str(HERE / "app.py")]) + ["--routes"]
+        env = QProcessEnvironment.systemEnvironment()
+        if C.wayland_session():
+            env.insert("QT_QPA_PLATFORM", "xcb")     # igual que el HUD: en X11 si puede ir encima de scrcpy
+        self.proc.setProcessEnvironment(env)
+        self.proc.start(sys.executable, args)
+        self.proc.write((json.dumps(cfg, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def stop(self):
+        if self.running():
+            self.proc.write(b"quit\n")
+            self.proc.closeWriteChannel()
+            if not self.proc.waitForFinished(1500):
+                self.proc.kill()
+
+    def _out(self):
+        try:
+            data = bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
+        except RuntimeError:                       # la app se esta cerrando
+            return
+        for line in data.splitlines():
+            if line.strip():
+                self.log(f"[rutas] {line.strip()}")
+
+    def _finished(self, code, _status):
+        if code != 0:
+            self.log(f"[rutas] el overlay se cerro con codigo {code}")
+        self.on_closed()
+
+
 # ================================================================ pestaña temperatura y HUD
 class ThermalTab(QWidget):
     changed = pyqtSignal()
@@ -3374,14 +3419,16 @@ class MainWindow(QMainWindow):
         self.t_thermal.changed.connect(self.mark_dirty)
         self.t_thermal.test_hud.connect(self.test_hud)
         self.t_thermal.changed.connect(lambda: hasattr(self, "hud") and self._update_hud())
-        # --- Sets de MH Outlanders (experimental, solo ese juego): navegar los menus solo
+        # --- MH Outlanders (experimental, solo ese juego): rutas de navegacion y, despues, sets
+        self.routes = RoutesClient(self, self.append_log, self._routes_closed)
         try:
-            from games.mh_outlanders import SetsMHTab
-            self.t_mhsets = SetsMHTab(lambda: self.t_scrcpy.values(), self._pick_point, self.append_log)
-            self.tabs.addTab(scrolled(self.t_mhsets), "Sets MH (experimental)")
+            from games.mh_outlanders import MHOutlandersTab
+            self.t_mh = MHOutlandersTab()
+            self.t_mh.open_overlay.connect(self.open_routes)
+            self.tabs.addTab(scrolled(self.t_mh), "MH Outlanders")
         except Exception as exc:                     # un modulo experimental no debe impedir abrir kb2pad
-            self.t_mhsets = None
-            print(f"Sets MH: no se pudo cargar ({exc!r})", flush=True)
+            self.t_mh = None
+            print(f"MH Outlanders: no se pudo cargar ({exc!r})", flush=True)
         for t in (self.t_bind, self.t_sticks, self.t_mouse, self.t_touch, self.t_scrcpy):
             t.changed.connect(self.mark_dirty)
         self.t_scrcpy.log.connect(self.append_log)
@@ -3772,10 +3819,37 @@ class MainWindow(QMainWindow):
         else:
             self.blanker.hide()
 
-    def _pick_point(self, sc, pos, title):
-        """Para la pestaña de Sets MH: elegir un punto sobre una captura del celular."""
-        dlg = ScreenPickDialog(sc, pos, title, parent=self)
-        return dlg.value() if dlg.exec() else None
+    # ---------- overlay de rutas (MH Outlanders)
+    def open_routes(self):
+        if self.routes.running():
+            self.append_log("[rutas] el overlay ya esta abierto")
+            return
+        if not self.game_running():
+            QMessageBox.information(self, "Rutas", "Abre el juego primero (Iniciar juego): el overlay va encima "
+                                    "de la ventana de scrcpy.")
+            return
+        from games.mh_outlanders import DATA_PATH
+        sc = self.collect()["scrcpy"]
+        wid = self._vision_wid() or self._find_game_window()
+        geo = PT.window_geometry(wid) if wid else None
+        if wid is None:
+            self.append_log("[rutas] no encontre la ventana de scrcpy" + ("" if IS_WINDOWS else
+                            " (xdotool solo ve ventanas X11; activa 'Forzar X11' en la pestaña Juego)") +
+                            "; el overlay usara toda la pantalla y adb para capturar")
+        cfg = {"adb": C.tool_path(sc, "adb"), "scrcpy": C.tool_path(sc, "scrcpy"),
+               "serial": C.effective_serial(sc), "wid": wid, "rect": list(geo) if geo else None,
+               "data": str(DATA_PATH)}
+        if self.engine_running():
+            self.engine.write(b"pause on\n")          # el mouse y el teclado son del overlay mientras editas
+            self.append_log("[rutas] control en pausa mientras el overlay esta abierto")
+        self.routes.start(cfg)
+
+    def _routes_closed(self):
+        if self.engine_running():
+            self.engine.write(b"pause off\n")
+            self.append_log("[rutas] overlay cerrado: control activo otra vez")
+        if self.t_mh is not None:
+            self.t_mh.reload()
 
     def append_log(self, text):
         self.logbox.appendPlainText(text)
@@ -4647,6 +4721,7 @@ class MainWindow(QMainWindow):
         self.hud.wanted = False
         if self.hud.running():
             self.hud.proc.kill()
+        self.routes.stop()
         if self.temp_tray:
             self.temp_tray.hide()
         if self.game_running():
@@ -4707,6 +4782,9 @@ def main():
     if "--hud" in sys.argv:                    # HUD sobre el juego (proceso aparte)
         import hud
         sys.exit(hud.main(sys.argv[:1]))
+    if "--routes" in sys.argv:                 # overlay de rutas (proceso aparte)
+        import routes_overlay
+        sys.exit(routes_overlay.main(sys.argv[:1]))
     if "--engine" in sys.argv:                 # modo motor (el .exe se lanza a si mismo)
         argv = [a for a in sys.argv[1:] if a != "--engine"]
         if IS_WINDOWS:

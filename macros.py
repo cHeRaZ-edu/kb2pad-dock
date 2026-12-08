@@ -1,41 +1,27 @@
 """
-kb2pad macros - moverse por los menus del juego solo (experimental).
+kb2pad macros - reconocer en que pantalla del juego estas (experimental).
 
-Una macro no repite coordenadas a ciegas: antes de cada paso mira la pantalla, reconoce en que menu esta
-y solo entonces toca. Las piezas:
+Testigos: cada pantalla tiene una zona que la distingue (la ruta "Aventurero/Equipamiento" de arriba a la
+izquierda, el boton del menu en la aldea...). Se captura esa zona con el juego en esa pantalla (1 a 4
+muestras, mejor con fondos distintos) y despues se compara con correlacion normalizada (NCC), igual que
+vision.py pero con rectangulos, sin numpy y con un filtro de bordes opcional ("hp") para que el fondo 3D
+detras del texto no estorbe.
 
-- Testigos: cada pantalla conocida tiene una zona que la distingue (la ruta "Aventurero/Equipamiento" de
-  arriba a la izquierda, el boton del menu en el campo...). La primera vez se captura esa zona con el juego
-  en esa pantalla (1 a 4 muestras, de preferencia con fondos distintos) y despues se compara con
-  correlacion normalizada (NCC), igual que vision.py pero con rectangulos y sin numpy.
-- Captura: adb exec-out screencap (no depende de la ventana de scrcpy ni de X11; ~0.3-0.8 s).
-- Toques: un scrcpy-server propio (touch.TouchClient), cada tap cae en un punto al azar cerca del punto
-  configurado y con pausas variables. Atras: la tecla Atras de Android o un toque en un punto.
-- Navegador: con el perfil del juego (pantallas + toques que llevan de una a otra) busca el camino a la
-  pantalla destino. Si no reconoce la pantalla, presiona Atras (con limite) y vuelve a mirar.
-
-Lo especifico de cada juego (pantallas, zonas, puntos) vive en games/<juego>.py.
+Lo usan routes.py (las rutas) y routes_overlay.py (el editor sobre el juego).
 """
 import json
 import math
 import operator
 import os
-import random
 import subprocess
-import time
-from collections import deque
 
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QImage
-
-import config as C
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 MARGIN = 2                  # busqueda: +/- 2 celdas alrededor de la zona
 MAX_SAMPLES = 4
 STABLE = 18                 # con 2+ muestras: pixel "del testigo" si cambia menos de esto entre ellas
-PID_MACRO = 60              # dedo de las macros (los botones tactiles usan 20+)
-KEYCODE_BACK = 4
 
 
 # ================================================================ imagen
@@ -186,7 +172,9 @@ class Recognizer:
         self.profile = profile
         self.ms = {}
         for sid, scr in profile["screens"].items():
-            w = scr["witness"]
+            w = scr.get("witness")
+            if not w:
+                continue
             ms = matchers(samples.get(sid) or [], w["size"], w.get("filter"))
             if ms:
                 self.ms[sid] = ms
@@ -216,7 +204,7 @@ class Recognizer:
         return None, best, sc
 
 
-# ================================================================ celular
+# ================================================================ captura
 def _run(cmd, timeout):
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
@@ -230,183 +218,29 @@ class MacroError(RuntimeError):
     pass
 
 
-class Phone:
-    """Captura, taps y Atras sobre el celular configurado en la pestaña Juego."""
-
-    def __init__(self, sc, log=print):
-        self.sc = dict(sc or {})
-        self.adb = C.tool_path(self.sc, "adb")
-        self.serial = C.effective_serial(self.sc)
-        self.log = log
-        self.client = None
-
-    def _adb(self, *args):
-        return [self.adb, *(["-s", self.serial] if self.serial else []), *args]
-
-    def shot(self):
-        code, out, err = _run(self._adb("exec-out", "screencap", "-p"), timeout=8)
-        img = QImage()
-        if code != 0 or not out or not img.loadFromData(out, "PNG"):
-            raise MacroError("no pude capturar la pantalla" + (f": {err.strip()[:120]}" if err.strip() else
-                                                               " (¿celular conectado?)"))
-        if img.width() < img.height():
-            raise MacroError("la captura salio en vertical: abre el juego (en horizontal) y reintenta")
-        return img
-
-    def _touch(self):
-        if self.client is None or not self.client.alive:
-            from touch import TouchClient, TouchError
-            try:
-                self.client = TouchClient(self.adb, C.tool_path(self.sc, "scrcpy"), self.serial)
-            except (TouchError, OSError) as exc:
-                raise MacroError(f"no pude conectar los toques: {exc}") from exc
-            self.log(f"Toques de macro conectados ({self.client.w}x{self.client.h})")
-        return self.client
-
-    def tap(self, pos, jitter=0.006):
-        """Tap en pos (0-1) con ruido: un punto al azar dentro de jitter (fraccion del alto)."""
-        c = self._touch()
-        ang, rad = random.uniform(0, 2 * math.pi), jitter * c.h * math.sqrt(random.random())
-        x, y = pos[0] * c.w + rad * math.cos(ang), pos[1] * c.h + rad * math.sin(ang)
-        c.down(PID_MACRO, x, y)
-        time.sleep(random.uniform(0.05, 0.10))
-        c.up(PID_MACRO, x, y)
-
-    def back(self):
-        c = self._touch()
-        c.key(KEYCODE_BACK)
-
-    def close(self):
-        if self.client is not None:
-            self.client.close()
-            self.client = None
+def screencap(adb, serial):
+    """Captura del celular con adb (~0.3-0.8 s). Lanza MacroError si no se puede."""
+    code, out, err = _run([adb, *(["-s", serial] if serial else []), "exec-out", "screencap", "-p"], timeout=8)
+    img = QImage()
+    if code != 0 or not out or not img.loadFromData(out, "PNG"):
+        raise MacroError("no pude capturar la pantalla" + (f": {err.strip()[:120]}" if err.strip() else
+                                                           " (¿celular conectado?)"))
+    return img
 
 
-# ================================================================ navegacion
-def route(profile, start, goal):
-    """Camino de toques (lista de aristas) de start a goal con BFS, o None."""
-    if start == goal:
-        return []
-    nxt = {}
-    for e in profile["edges"]:
-        nxt.setdefault(e["from"], []).append(e)
-    seen, q = {start: None}, deque([start])
-    while q:
-        cur = q.popleft()
-        for e in nxt.get(cur, []):
-            if e["to"] not in seen:
-                seen[e["to"]] = e
-                if e["to"] == goal:
-                    path, s = [], goal
-                    while seen[s] is not None:
-                        path.append(seen[s])
-                        s = seen[s]["from"]
-                    return path[::-1]
-                q.append(e["to"])
-    return None
+def uniform(img):
+    """True si la imagen es casi de un solo color (captura negra o vacia)."""
+    g = gray(img, 16, 16)
+    return max(g) - min(g) < 4
 
 
-class Navigator:
-    """Lleva el juego a una pantalla. Cada paso: capturar, reconocer, decidir, tocar y esperar el cambio."""
-    MAX_STEPS = 12
-    MAX_BACKS = 4
-    WAIT_S = 3.5
-
-    def __init__(self, profile, phone, recognizer, points, back_mode="android", log=print, on_shot=None,
-                 stop=None, dry_run=False):
-        self.p, self.phone, self.rec = profile, phone, recognizer
-        self.points = points
-        self.back_mode = back_mode
-        self.log = log
-        self.on_shot = on_shot or (lambda *_: None)
-        self.stop = stop
-        self.dry = dry_run
-
-    def _stopped(self):
-        return self.stop is not None and self.stop.is_set()
-
-    def look(self):
-        img = self.phone.shot()
-        sid, score, scores = self.rec.identify(img)
-        self.on_shot(img, sid, scores)
-        return img, sid, score, scores
-
-    def _label(self, sid):
-        return self.p["screens"][sid]["label"] if sid else "desconocida"
-
-    def _do(self, action, point=None):
-        if action == "tap":
-            pos = self.points[point]
-            self.log(f"  toco '{point}' ({pos[0]:.3f}, {pos[1]:.3f})")
-            if not self.dry:
-                self.phone.tap(pos)
-        elif self.back_mode == "tap":
-            self.log("  Atras (toque en 'atras')")
-            if not self.dry:
-                self.phone.tap(self.points["atras"])
-        else:
-            self.log("  Atras (tecla de Android)")
-            if not self.dry:
-                self.phone.back()
-
-    def _wait_change(self, before):
-        """Espera a que la pantalla deje de ser 'before'. Regresa la nueva (o None si no cambio)."""
-        time.sleep(random.uniform(0.25, 0.5))
-        end = time.monotonic() + self.WAIT_S
-        while time.monotonic() < end and not self._stopped():
-            _img, sid, score, _sc = self.look()
-            if sid != before:
-                return sid, score
-            time.sleep(random.uniform(0.15, 0.3))
-        return before, None
-
-    def go(self, goal):
-        """True si llego. En modo simulacion solo dice que haria desde la pantalla actual."""
-        self.log(f"Ir a: {self._label(goal)}" + ("  [simulacion: no toca el celular]" if self.dry else ""))
-        backs = 0
-        _img, cur, score, _sc = self.look()
-        for _step in range(self.MAX_STEPS):
-            if self._stopped():
-                self.log("Detenido.")
-                return False
-            self.log(f"Pantalla: {self._label(cur)} ({score:.2f})")
-            if cur == goal:
-                self.log("Listo: ya estoy en la pantalla destino.")
-                return True
-            path = route(self.p, cur, goal) if cur else None
-            if self.dry:
-                if path:
-                    self.log("Haria: " + " → ".join(f"toque '{e['point']}'" for e in path))
-                elif cur and self.p["screens"][cur].get("no_back"):
-                    self.log("No hay camino desde aqui y en esta pantalla no se usa Atras.")
-                else:
-                    self.log("Haria: Atras y volver a mirar.")
-                return False
-            if path:
-                e = path[0]
-                self._do("tap", e["point"])
-                new, sc = self._wait_change(cur)
-                if new == cur:
-                    self.log("  la pantalla no cambio; reintento una vez")
-                    self._do("tap", e["point"])
-                    new, sc = self._wait_change(cur)
-                    if new == cur:
-                        self.log("Me atore: el toque no cambia la pantalla. Revisa el punto en la pestaña.")
-                        return False
-                cur, score = new, (sc if sc is not None else 0.0)
-                continue
-            if cur and self.p["screens"][cur].get("no_back"):
-                self.log("No hay camino desde esta pantalla y aqui no se usa Atras (podria salir del juego).")
-                return False
-            if backs >= self.MAX_BACKS:
-                self.log(f"Ya presione Atras {backs} veces sin reconocer nada; me detengo.")
-                return False
-            backs += 1
-            self._do("back")
-            cur, sc = self._wait_change(cur)
-            score = sc if sc is not None else 0.0
-        self.log("Demasiados pasos sin llegar; me detengo.")
-        return False
+def witness_size(img, rect, long_side=128, area=2600):
+    """Tamaño de la muestra para una zona: lado largo <= long_side y a lo mucho ~area pixeles (minimo 8).
+    Una franja de texto queda ~128x20; un icono cuadrado ~50x50 (comparar es Python puro)."""
+    pw = max(1.0, (rect[2] - rect[0]) * img.width())
+    ph = max(1.0, (rect[3] - rect[1]) * img.height())
+    s = min(1.0, long_side / max(pw, ph), (area / (pw * ph)) ** 0.5)
+    return [max(8, round(pw * s)), max(8, round(ph * s))]
 
 
 # ================================================================ datos guardados

@@ -3,8 +3,8 @@ MH Outlanders (exclusivo de ese juego): Navegacion y Sets.
 
 - Navegacion: las rutas del juego ("/", "/menu", "/menu/aventureros"...). Se crean, se prueban y se depuran
   en el overlay encima del juego (routes_overlay.py); aqui solo se ven, se exportan e importan.
-- Sets: el gestor de sets (aventurero, tipo del predestinado, reflexiones, arma, armaduras, camarada,
-  rostros). Se habilita cuando la navegacion llegue a la pantalla del aventurero.
+- Sets: primera version, arma + 5 armaduras del aventurero seleccionado (mh_sets.py). Despues: aventurero,
+  tipo del predestinado, reflexiones, camarada y rostros.
 
 Las rutas se guardan en CONFIG_DIR/mh_outlanders_rutas.json.
 """
@@ -13,10 +13,12 @@ import shutil
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (QFileDialog, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+                             QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import config as C
+import mh_sets as SETS
 import routes as R
 
 DATA_PATH = C.CONFIG_DIR / "mh_outlanders_rutas.json"
@@ -24,6 +26,7 @@ DATA_PATH = C.CONFIG_DIR / "mh_outlanders_rutas.json"
 
 class MHOutlandersTab(QWidget):
     open_overlay = pyqtSignal()
+    set_cmd = pyqtSignal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,17 +91,107 @@ class MHOutlandersTab(QWidget):
         gl.addLayout(row)
         lay.addWidget(g)
 
-        g = QGroupBox("Sets")
+        g = QGroupBox("Sets (arma + armaduras del aventurero seleccionado)")
         gl = QVBoxLayout(g)
-        sets = QLabel("Todavia no. Un set va a guardar aventurero (y el tipo del predestinado: asalto, disruptor o "
-                      "soporte), reflexiones, arma, armaduras, camarada y rostros. Se habilita cuando la "
-                      "navegacion llegue a la pantalla del aventurero.")
-        sets.setWordWrap(True)
-        sets.setEnabled(False)
-        gl.addWidget(sets)
+        info = QLabel("Primera version, sin OCR: el nombre de cada pieza se compara como imagen. Necesita el "
+                      "<b>overlay abierto</b> y la pantalla de pieza calibrada (overlay → Editar → 'Pantalla de "
+                      "pieza'). Despues: aventurero, reflexiones, camarada y rostros.")
+        info.setWordWrap(True)
+        gl.addWidget(info)
+        self.lbl_sets = QLabel()
+        self.lbl_sets.setWordWrap(True)
+        gl.addWidget(self.lbl_sets)
+        form = QGridLayout()
+        self.cmb_slots = {}
+        for i, (key, label) in enumerate(SETS.SLOTS):
+            cmb = QComboBox()
+            cmb.currentIndexChanged.connect(lambda _i, k=key: self._slot_changed(k))
+            self.cmb_slots[key] = cmb
+            form.addWidget(QLabel(label + ":"), i // 2, (i % 2) * 2)
+            form.addWidget(cmb, i // 2, (i % 2) * 2 + 1)
+        gl.addLayout(form)
+        self.lst_sets = QListWidget()
+        self.lst_sets.setMinimumHeight(110)
+        gl.addWidget(self.lst_sets)
+        row = QHBoxLayout()
+        for text, slot in (("Guardar set actual...", self._save_set), ("Aplicar", self._apply_set),
+                           ("Borrar", self._delete_set), ("Detener", lambda: self.set_cmd.emit({"cmd": "set_stop"}))):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch()
+        gl.addLayout(row)
         lay.addWidget(g)
         lay.addStretch()
         self.reload()
+
+    # ---------- sets
+    def reload_sets(self):
+        rmap = R.RouteMap.load(DATA_PATH)
+        paths = [p for p in rmap.paths() if p != "/" and not rmap.is_group(p)]
+        data = SETS.load()
+        guess = SETS.guess_slots(paths)
+        changed = False
+        for key, cmb in self.cmb_slots.items():
+            cur = data["slots"].get(key) or guess.get(key) or ""
+            if cur and not data["slots"].get(key):
+                data["slots"][key] = cur
+                changed = True
+            cmb.blockSignals(True)
+            cmb.clear()
+            cmb.addItem("—", "")
+            for p in paths:
+                cmb.addItem(p, p)
+            cmb.setCurrentIndex(max(0, cmb.findData(cur)))
+            cmb.blockSignals(False)
+        if changed:
+            SETS.update(lambda d: d["slots"].update({k: v for k, v in data["slots"].items() if v}))
+        self.lst_sets.clear()
+        for name, st in sorted(data["sets"].items()):
+            it = QListWidgetItem(f"{name}   ·   {len(st.get('pieces') or {})} piezas   ·   {st.get('saved', '')}")
+            it.setData(Qt.ItemDataRole.UserRole, name)
+            self.lst_sets.addItem(it)
+        miss = SETS.layout_missing(data)
+        self.lbl_sets.setText("Pantalla de pieza calibrada ✓" if not miss else
+                              "<span style='color:#b08800'>Falta calibrar en el overlay: " + ", ".join(miss) +
+                              "</span>")
+
+    def _slot_changed(self, key):
+        val = self.cmb_slots[key].currentData() or ""
+
+        def put(d):
+            if val:
+                d["slots"][key] = val
+            else:
+                d["slots"].pop(key, None)
+        SETS.update(put)
+
+    def _current_set(self):
+        it = self.lst_sets.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else None
+
+    def _save_set(self):
+        name, ok = QInputDialog.getText(self, "Guardar set", "Nombre del set (con el set puesto en el juego):")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in SETS.load()["sets"] and QMessageBox.question(self, "Guardar set", f"¿Reemplazar '{name}'?") != \
+                QMessageBox.StandardButton.Yes:
+            return
+        self.set_cmd.emit({"cmd": "set_save", "name": name})
+
+    def _apply_set(self):
+        name = self._current_set()
+        if name:
+            self.set_cmd.emit({"cmd": "set_apply", "name": name})
+
+    def _delete_set(self):
+        name = self._current_set()
+        if not name or QMessageBox.question(self, "Borrar set", f"¿Borrar '{name}'?") != \
+                QMessageBox.StandardButton.Yes:
+            return
+        SETS.update(lambda d: d["sets"].pop(name, None))
+        self.reload_sets()
 
     # ---------- depurador (lo manda el overlay)
     PHASES = ("antes", "controlador", "espera", "despues")
@@ -148,6 +241,7 @@ class MHOutlandersTab(QWidget):
         blind = sum(1 for p in rmap.screens if not rmap.witness(p) and not rmap.is_group(p))
         self.lbl.setText(f"{total} ruta(s), {blind} sin testigo (a ciegas). Archivo: {DATA_PATH}"
                          if total > 1 else "Todavia no hay rutas: abre el overlay con el juego abierto.")
+        self.reload_sets()
 
     def export(self):
         if not DATA_PATH.exists():

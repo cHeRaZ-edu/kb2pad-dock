@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import macros as M
+import mh_sets as SETS
 import routes as R
 
 IS_WINDOWS = os.name == "nt"
@@ -263,6 +264,31 @@ class Canvas(QWidget):
             p.setBrush(QColor(60, 220, 230, 30))
             p.drawRect(box)
             p.drawText(box.bottomLeft() + QPointF(2, 14), f"testigo de {ctl.sel}")
+        # pantalla de pieza para los sets (calibracion), solo en edicion
+        lay = ctl.sets_layout if ctl.edit and ctl.show_layout else {}
+        mag = QColor(230, 90, 230)
+        for key, label, kind in SETS.LAYOUT_KEYS:
+            v = lay.get(key)
+            if not v:
+                continue
+            p.setPen(QPen(mag, 2))
+            if kind == "point":
+                c = self.to_px(v)
+                p.setBrush(QColor(230, 90, 230, 120))
+                p.drawEllipse(c, 10, 10)
+                p.drawText(c + QPointF(14, 4), label)
+                continue
+            x0, y0, x1, y1 = v
+            box = QRectF(r.x() + x0 * r.width(), r.y() + y0 * r.height(), (x1 - x0) * r.width(), (y1 - y0) * r.height())
+            p.setBrush(QColor(230, 90, 230, 25))
+            p.drawRect(box)
+            p.drawText(box.topLeft() + QPointF(2, -4), label)
+            if key == "grid":
+                p.setPen(QPen(QColor(230, 90, 230, 160), 1, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                for cell in SETS.cell_rects(lay):
+                    a0, b0 = self.to_px(cell[:2]), self.to_px(cell[2:])
+                    p.drawRect(QRectF(a0, b0))
         if self.drag and self.drag[0] == "witness":
             a, b = self.to_px(self.drag[1]), self.to_px(self.drag[2])
             p.setPen(QPen(QColor(60, 220, 230), 2, Qt.PenStyle.DashLine))
@@ -289,6 +315,13 @@ class Canvas(QWidget):
         if self.mode == "witness":
             lines = [("Arrastra un rectangulo sobre lo que identifica " + str(ctl.sel) + "  (Esc cancela)",
                       QColor(60, 230, 230))]
+        elif self.mode.startswith("layout:"):
+            key = self.mode.split(":", 1)[1]
+            what = {"title": "Arrastra un rectangulo sobre el NOMBRE de la pieza (panel derecho)",
+                    "equipped": "Arrastra un rectangulo sobre la linea 'Equipado en …'",
+                    "grid": "Arrastra un rectangulo que cubra las celdas visibles de 'En posesion' (3x3)",
+                    "equip": "Haz clic sobre el boton Equipar / Mejorar (abajo a la derecha)"}[key]
+            lines = [(what + "  (Esc cancela)", QColor(230, 120, 230))]
         else:
             lines = [("✎ EDICION · clic: mover el punto · Ctrl+clic: tap al juego · E: salir" if ctl.edit else
                       "RUTAS · Ctrl+clic: tap al juego · E: editar", QColor(255, 200, 80) if ctl.edit else
@@ -325,7 +358,12 @@ class Canvas(QWidget):
             return
         if not self.ctl.edit:
             return                      # fuera de edicion un clic no mueve nada
-        if self.mode == "witness":
+        if self.mode == "layout:equip":
+            self.mode = ""
+            self.ctl.finish_layout("equip", [round(n[0], 4), round(n[1], 4)])
+            self.update()
+            return
+        if self.mode == "witness" or self.mode.startswith("layout:"):
             self.drag = ("witness", n, n)
             self.update()
             return
@@ -365,10 +403,15 @@ class Canvas(QWidget):
         if d[0] == "ctrl":
             self.ctl.touch.up(n)
         elif d[0] == "witness":
-            self.mode = ""
+            mode, self.mode = self.mode, ""
             a, b = d[1], n
+            rect = [round(min(a[0], b[0]), 4), round(min(a[1], b[1]), 4), round(max(a[0], b[0]), 4),
+                    round(max(a[1], b[1]), 4)]
             if abs(a[0] - b[0]) > 0.005 and abs(a[1] - b[1]) > 0.005:
-                self.ctl.finish_witness([a[0], a[1], b[0], b[1]])
+                if mode.startswith("layout:"):
+                    self.ctl.finish_layout(mode.split(":", 1)[1], rect)
+                else:
+                    self.ctl.finish_witness([a[0], a[1], b[0], b[1]])
             else:
                 self.ctl.log("El rectangulo salio muy chico; vuelve a dibujarlo.")
         elif d[0] == "point":
@@ -392,6 +435,9 @@ class _Bridge(QObject):
     refresh = pyqtSignal()
     aspect = pyqtSignal(float)
     quit = pyqtSignal()
+    cmd = pyqtSignal(object)
+    status = pyqtSignal(str)
+    job_done = pyqtSignal()
 
 
 class Hooks:
@@ -558,6 +604,20 @@ class Panel(QWidget):
             row.addWidget(b)
         gl.addLayout(row)
         el.addWidget(g)
+
+        g = QGroupBox("Pantalla de pieza (para los sets)")
+        gl = QVBoxLayout(g)
+        self.lbl_layout = QLabel()
+        self.lbl_layout.setWordWrap(True)
+        gl.addWidget(self.lbl_layout)
+        row = QHBoxLayout()
+        for key, label, _kind in SETS.LAYOUT_KEYS:
+            b = QPushButton(label)
+            b.setToolTip("Con el juego en una pantalla de pieza (Arma, Cabeza...), marca esta parte")
+            b.clicked.connect(lambda _c=False, k=key: ctl.draw_layout(k))
+            row.addWidget(b)
+        gl.addLayout(row)
+        el.addWidget(g)
         lay.addWidget(self.edit_box)
         self.edit_box.setVisible(False)
 
@@ -592,6 +652,10 @@ class Overlay(QObject):
         self.rmap = R.RouteMap.load(self.path) if self.path else R.RouteMap()
         self.sel, self.sel_exit = "/", None
         self.edit = False
+        self.sets_layout = SETS.load()["layout"]
+        self.show_layout = True
+        self.job = None                       # hilo de un set (guardar/aplicar)
+        self.job_stop = threading.Event()
         self.here, self.here_score, self.here_ok = None, 0.0, False
         self.assumed = None
         self.runner = None
@@ -605,6 +669,9 @@ class Overlay(QObject):
         self.b.refresh.connect(self.refresh)
         self.b.aspect.connect(self._aspect)
         self.b.quit.connect(self.quit)
+        self.b.cmd.connect(self.command)
+        self.b.status.connect(self._status)
+        self.b.job_done.connect(self._job_done)
         self.source = Source(cfg)
         self.source.log = self.b.log.emit
         self.touch = Touch(cfg, self.b.log.emit)
@@ -649,6 +716,7 @@ class Overlay(QObject):
         if self.closing:
             return
         self.closing = True
+        self.job_stop.set()
         if self.runner and self.runner.running:
             self.runner.command("stop")
         self.save()
@@ -786,6 +854,7 @@ class Overlay(QObject):
         p.tree.blockSignals(False)
         self._paint_tree()
         self.select(cur if cur in items else "/", keep_exit=True)
+        self._layout_label()
 
     def _paint_tree(self):
         p = self.panel
@@ -1005,6 +1074,81 @@ class Overlay(QObject):
             self._log(f"Probar: tap ({e['pos'][0]:.3f}, {e['pos'][1]:.3f}) ({e['from']} → {e['to']})")
             threading.Thread(target=self.touch.tap, args=(list(e["pos"]),), daemon=True).start()
 
+    # ---------- sets: calibracion de la pantalla de pieza
+    def _layout_label(self):
+        miss = SETS.layout_missing({"layout": self.sets_layout})
+        self.panel.lbl_layout.setText("Calibrada ✓ (se ve en morado)" if not miss else
+                                      "Falta: " + ", ".join(miss) + ". Abre una pantalla de pieza (Arma, Cabeza…).")
+
+    def draw_layout(self, key):
+        if not self.edit:
+            self.panel.btn_edit.setChecked(True)
+        self.canvas.mode = "layout:" + key
+        self.canvas.activateWindow()
+        self.canvas.update()
+
+    def finish_layout(self, key, value):
+        def put(d):
+            d["layout"][key] = value
+        self.sets_layout = SETS.update(put)["layout"]
+        self._layout_label()
+        self._log(f"Pantalla de pieza: {key} guardado.")
+        self.canvas.update()
+
+    # ---------- sets: comandos de la pestaña (por stdin)
+    def command(self, c):
+        what = c.get("cmd")
+        if what == "set_stop":
+            self.job_stop.set()
+            if self.runner and self.runner.running:
+                self.runner.command("stop")
+            return
+        if what not in ("set_save", "set_apply"):
+            return
+        if (self.job and self.job.is_alive()) or (self.runner and self.runner.running):
+            self._log("Ya hay algo corriendo; detenlo primero.")
+            return
+        name = (c.get("name") or "").strip()
+        if not name:
+            return
+        self.job_stop.clear()
+        job = SETS.SetJob(self.source.grab, self.touch, self._navigate, self.b.log.emit, self.b.status.emit,
+                          self.job_stop)
+
+        def run():
+            try:
+                (job.save if what == "set_save" else job.apply)(name)
+            except SETS.SetError as exc:
+                self.b.log.emit(f"Set '{name}': {exc}")
+            except M.MacroError as exc:
+                self.b.log.emit(f"Set '{name}': {exc}")
+            except Exception as exc:
+                self.b.log.emit(f"Set '{name}': error inesperado {exc!r}")
+            finally:
+                self.b.job_done.emit()
+
+        self._log(("Guardando" if what == "set_save" else "Aplicando") + f" el set '{name}'…")
+        self.job = threading.Thread(target=run, daemon=True)
+        self.job.start()
+
+    def _navigate(self, goal):
+        """Desde el hilo del set: corre una ruta y espera (si se pausa por error, espera tu F8)."""
+        r = R.Runner(self.rmap, self.source.grab, RouteActions(self.touch), Hooks(self.b), [])
+        self.runner = r
+        r.start(goal, "continue", assumed=self.assumed)
+        r.thread.join()
+        self.assumed = r.assumed
+        return r.reached and not self.job_stop.is_set()
+
+    def _status(self, text):
+        self.canvas.status = "🛡 " + text
+        self.canvas.update()
+
+    def _job_done(self):
+        self.canvas.status = ""
+        self.canvas.update()
+        say("@sets")
+
     def set_edit(self, on):
         """Modo edicion: solo asi se ven y se mueven los puntos y los testigos (un clic suelto ya no los mueve)."""
         self.edit = bool(on)
@@ -1063,6 +1207,9 @@ class Overlay(QObject):
 
     # ---------- depurador
     def go(self, mode):
+        if self.job and self.job.is_alive() and not (self.runner and self.runner.paused):
+            self._log("Hay un set corriendo (Detener en la pestaña MH Outlanders).")
+            return
         r = self.runner
         if r and r.running:
             if r.paused:
@@ -1123,8 +1270,14 @@ def main(argv=None):
         try:
             for line in stream:
                 text = line.decode("utf-8", "replace") if isinstance(line, bytes) else line
-                if text.strip() == "quit":
+                text = text.strip()
+                if text == "quit":
                     break
+                if text.startswith("{"):
+                    try:
+                        ov.b.cmd.emit(json.loads(text))
+                    except ValueError:
+                        pass
         except (OSError, ValueError):
             pass
         ov.b.quit.emit()                       # señal: el cierre corre en el hilo de Qt

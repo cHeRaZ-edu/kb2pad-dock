@@ -84,3 +84,28 @@ Si una salida falla (no llegó o no reconoce la pantalla), **se pausa en ese pun
 - **Taps:** salen por un scrcpy-server propio.
   - Los de las rutas llevan un poco de ruido.
   - Los de Ctrl+clic y ▶ Probar van exactos.
+
+## Sets (primera versión: arma + armaduras)
+
+Guarda y vuelve a poner el arma y las 5 armaduras del aventurero que esté seleccionado. No usa OCR: el nombre de cada pieza (el título del panel derecho) se compara como imagen, igual que los testigos.
+
+1. **Rutas:** necesitas una ruta a cada pantalla de pieza (`…/equipo/arma`, `/yelmo`, `/cota`…). En **MH Outlanders → Sets** elige qué ruta es cada pieza; se adivinan por el nombre.
+2. **Calibrar una vez:** en el overlay, con modo edición y el juego en cualquier pantalla de pieza, abre el grupo **"Pantalla de pieza"** y marca:
+   - **Título:** el nombre de la pieza en el panel derecho.
+   - **'Equipado en…':** la línea que sale cuando la pieza está puesta.
+   - **Cuadrícula:** las 3×3 celdas visibles de "En posesión actualmente".
+   - **Botón Equipar:** abajo a la derecha.
+
+   Se dibuja en morado.
+3. **Guardar set actual…** (pestaña, con el overlay abierto y el set puesto): visita las 6 pantallas y guarda el título, la línea "Equipado en" y la miniatura de la primera celda (la equipada).
+4. **Aplicar:** en cada pieza, si el título ya coincide, la deja. Si no:
+   1. Toca las celdas en orden de parecido con la miniatura hasta que el título coincida.
+   2. Toca Equipar y confirma con "Equipado en".
+   3. Si no está en lo visible, hace scroll lento.
+
+   Al final te da un resumen por pieza.
+5. **Detener** corta en cualquier momento.
+
+Limitaciones:
+- **Piezas mejoradas:** si mejoraste una pieza (IV → V), el título cambia y ya no coincide. Vuelve a guardar el set.
+- **Avisos encima del panel:** cosas como una solicitud de amistad hacen fallar esa pieza.

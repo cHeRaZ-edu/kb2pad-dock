@@ -276,11 +276,13 @@ class Runner:
         self.assumed = None                     # pantalla sin testigo a la que se supone que llegaste
         self.thread = None
         self.paused = False
+        self.reached = False
         self._bp_done = None
 
     # ---------- control desde la interfaz
     def start(self, goal, mode="continue", assumed=None):
         self.mode, self.assumed = mode, assumed
+        self.reached = False
         self.thread = threading.Thread(target=self._main, args=(goal,), daemon=True)
         self.thread.start()
 
@@ -360,6 +362,7 @@ class Runner:
             self._check_stop()
             cur, score, scores = self._look()
             if self.rmap.lands_in(goal, cur):
+                self.reached = True
                 self.h.log(f"Llegue a {goal}" + (f" ({cur})." if cur != goal else "."))
                 self._state(stack=[cur], at=cur, phase="listo")
                 return

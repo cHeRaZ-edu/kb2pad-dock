@@ -2339,9 +2339,9 @@ class HudClient:
 class RoutesClient:
     """Lanza el overlay de rutas (app.py --routes / kb2pad.exe --routes) y le pasa su config por stdin."""
 
-    def __init__(self, parent, log, on_closed, on_state=None, on_line=None):
+    def __init__(self, parent, log, on_closed, on_state=None, on_line=None, on_event=None):
         self.log, self.on_closed = log, on_closed
-        self.on_state, self.on_line = on_state, on_line
+        self.on_state, self.on_line, self.on_event = on_state, on_line, on_event
         self._buf = ""
         self.proc = QProcess(parent)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -2361,6 +2361,10 @@ class RoutesClient:
         self.proc.start(sys.executable, args)
         self.proc.write((json.dumps(cfg, ensure_ascii=False) + "\n").encode("utf-8"))
 
+    def send(self, obj):
+        if self.running():
+            self.proc.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+
     def stop(self):
         if self.running():
             self.proc.write(b"quit\n")
@@ -2378,6 +2382,10 @@ class RoutesClient:
         for line in lines:
             line = line.strip()
             if not line:
+                continue
+            if line.startswith("@") and not line.startswith("@state "):   # eventos: "@sets" (cambio un set)
+                if self.on_event:
+                    self.on_event(line)
                 continue
             if line.startswith("@state "):              # el depurador del overlay (para la pestaña)
                 try:
@@ -3438,11 +3446,13 @@ class MainWindow(QMainWindow):
         # --- MH Outlanders (experimental, solo ese juego): rutas de navegacion y, despues, sets
         self.routes = RoutesClient(self, self.append_log, self._routes_closed,
                                    on_state=lambda st: self.t_mh and self.t_mh.debug_state(st),
-                                   on_line=lambda line: self.t_mh and self.t_mh.debug_log(line))
+                                   on_line=lambda line: self.t_mh and self.t_mh.debug_log(line),
+                                   on_event=lambda ev: self.t_mh and ev == "@sets" and self.t_mh.reload_sets())
         try:
             from games.mh_outlanders import MHOutlandersTab
             self.t_mh = MHOutlandersTab()
             self.t_mh.open_overlay.connect(self.open_routes)
+            self.t_mh.set_cmd.connect(self._set_cmd)
             self.tabs.addTab(scrolled(self.t_mh), "MH Outlanders")
         except Exception as exc:                     # un modulo experimental no debe impedir abrir kb2pad
             self.t_mh = None
@@ -3861,6 +3871,13 @@ class MainWindow(QMainWindow):
             self.engine.write(b"pause on\n")          # el mouse y el teclado son del overlay mientras editas
             self.append_log("[rutas] control en pausa mientras el overlay esta abierto")
         self.routes.start(cfg)
+
+    def _set_cmd(self, cmd):
+        if not self.routes.running():
+            if cmd.get("cmd") != "set_stop":
+                QMessageBox.information(self, "Sets", "Abre primero el overlay de rutas (el que ve el juego y toca).")
+            return
+        self.routes.send(cmd)
 
     def _routes_closed(self):
         if self.engine_running():

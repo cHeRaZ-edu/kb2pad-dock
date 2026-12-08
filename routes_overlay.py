@@ -1093,6 +1093,7 @@ class Overlay(QObject):
         self.sets_layout = SETS.update(put)["layout"]
         self._layout_label()
         self._log(f"Pantalla de pieza: {key} guardado.")
+        say("@sets")                          # la pestaña de kb2pad se actualiza
         self.canvas.update()
 
     # ---------- sets: comandos de la pestaña (por stdin)

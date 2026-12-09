@@ -267,7 +267,7 @@ class Canvas(QWidget):
         # pantalla de pieza para los sets (calibracion), solo en edicion
         lay = ctl.sets_layout if ctl.edit and ctl.show_layout else {}
         mag = QColor(230, 90, 230)
-        for key, label, kind in SETS.LAYOUT_KEYS:
+        for key, label, kind in SETS.LAYOUT_KEYS + SETS.OVERVIEW_KEYS:
             v = lay.get(key)
             if not v:
                 continue
@@ -283,6 +283,11 @@ class Canvas(QWidget):
             p.setBrush(QColor(230, 90, 230, 25))
             p.drawRect(box)
             p.drawText(box.topLeft() + QPointF(2, -4), label)
+            if key == "icons":
+                p.setPen(QPen(QColor(230, 90, 230, 200), 1, Qt.PenStyle.DashLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                for k2, ir in SETS.icon_rects({"icons": v}, r.width() / max(1.0, r.height())).items():
+                    p.drawRect(QRectF(self.to_px(ir[:2]), self.to_px(ir[2:])))
             if key == "grid":
                 p.setPen(QPen(QColor(230, 90, 230, 160), 1, Qt.PenStyle.DashLine))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -320,7 +325,10 @@ class Canvas(QWidget):
             what = {"title": "Arrastra un rectangulo sobre el NOMBRE de la pieza (panel derecho)",
                     "equipped": "Arrastra un rectangulo sobre la linea 'Equipado en …'",
                     "grid": "Arrastra un rectangulo que cubra las celdas visibles de 'En posesion' (3x3)",
-                    "equip": "Haz clic sobre el boton Equipar / Mejorar (abajo a la derecha)"}[key]
+                    "equip": "Haz clic sobre el boton Equipar / Mejorar (abajo a la derecha)",
+                    "icon_arma": "En Equipamiento: arrastra un rectangulo justo sobre el ICONO del arma (solo el dibujo)",
+                    "icons": "En Equipamiento: del borde de ARRIBA del icono del yelmo al borde de ABAJO del icono "
+                             "de las grebas, solo el ancho del icono"}[key]
             lines = [(what + "  (Esc cancela)", QColor(230, 120, 230))]
         else:
             lines = [("✎ EDICION · clic: mover el punto · Ctrl+clic: tap al juego · E: salir" if ctl.edit else
@@ -614,6 +622,14 @@ class Panel(QWidget):
         for key, label, _kind in SETS.LAYOUT_KEYS:
             b = QPushButton(label)
             b.setToolTip("Con el juego en una pantalla de pieza (Arma, Cabeza...), marca esta parte")
+            b.clicked.connect(lambda _c=False, k=key: ctl.draw_layout(k))
+            row.addWidget(b)
+        gl.addLayout(row)
+        gl.addWidget(QLabel("En la pantalla de Equipamiento (iconos de las 6 piezas):"))
+        row = QHBoxLayout()
+        for key, label, _kind in SETS.OVERVIEW_KEYS:
+            b = QPushButton(label)
+            b.setToolTip("Con el juego en Aventurero/Equipamiento, marca esta parte")
             b.clicked.connect(lambda _c=False, k=key: ctl.draw_layout(k))
             row.addWidget(b)
         gl.addLayout(row)
@@ -1077,8 +1093,14 @@ class Overlay(QObject):
     # ---------- sets: calibracion de la pantalla de pieza
     def _layout_label(self):
         miss = SETS.layout_missing({"layout": self.sets_layout})
-        self.panel.lbl_layout.setText("Calibrada ✓ (se ve en morado)" if not miss else
-                                      "Falta: " + ", ".join(miss) + ". Abre una pantalla de pieza (Arma, Cabeza…).")
+        omiss = SETS.overview_missing({"layout": self.sets_layout})
+        txt = ("Pieza calibrada ✓ (se ve en morado)" if not miss else
+               "Falta: " + ", ".join(miss) + ". Abre una pantalla de pieza (Arma, Cabeza…).")
+        txt += ("  ·  Iconos de Equipamiento ✓" if not omiss else
+                "  ·  Iconos de Equipamiento (opcional, mejora la busqueda): falta " + ", ".join(omiss))
+        if self.sets_layout.get("icon_k"):
+            txt += f" (tamaño en la cuadricula {self.sets_layout['icon_k']})"
+        self.panel.lbl_layout.setText(txt)
 
     def draw_layout(self, key):
         if not self.edit:

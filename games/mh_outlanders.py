@@ -191,9 +191,13 @@ class MHOutlandersTab(QWidget):
             self.lst_sets.setCurrentRow(0)
         self._show_set()
         miss = SETS.layout_missing(data)
-        self.lbl_sets.setText("Pantalla de pieza calibrada ✓" if not miss else
-                              "<span style='color:#b08800'>Falta calibrar en el overlay: " + ", ".join(miss) +
-                              "</span>")
+        omiss = SETS.overview_missing(data)
+        self.lbl_sets.setText(("Pantalla de pieza calibrada ✓" if not miss else
+                               "<span style='color:#b08800'>Falta calibrar en el overlay: " + ", ".join(miss) +
+                               "</span>") +
+                              (" · Iconos de Equipamiento ✓" if not omiss else
+                               " · <span style='color:#b08800'>Iconos de Equipamiento sin calibrar (overlay → Editar → "
+                               "'Icono del arma' e 'Iconos de armadura', en la pantalla de Equipamiento)</span>"))
 
     def _show_set(self):
         name = self._current_set()

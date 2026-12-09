@@ -45,6 +45,7 @@ LAYOUT_KEYS = [("title", "Titulo", "rect"), ("equipped", "'Equipado en…'", "re
 
 TITLE_THR = 0.90            # el mismo nombre da ~0.95+; otra pieza < 0.4 (con tus capturas)
 EQUIPPED_THR = 0.80
+VERIFY_THR = 0.80           # icono en Equipamiento: el mismo da ~0.97-1.0, otro < 0.4
 THUMB_THR = 0.60            # miniatura: la correcta da ~0.77-0.91 (entre capturas), las demas < 0.65
 SCREEN_WAIT = 0.7           # al entrar a la pantalla de pieza (animacion)
 CELL_WAIT = 0.55            # tras tocar una celda, el panel cambia
@@ -219,25 +220,25 @@ def _dot(a, b):
     return sum(map(operator.mul, a, b))
 
 
-def find_in_grid(frame, layout, tm, thr=None):
-    """Busca la miniatura en la cuadricula visible, este como este el scroll.
+def _slide(frame, layout, feats, nw, nh, mask, win_w, win_h, xoff, thr, shift=SHIFT):
+    """Desliza una plantilla (nw x nh px, ventana de win_w x win_h en fracciones del frame, a xoff del borde
+    izquierdo de cada columna) de arriba a abajo por cada columna de la cuadricula.
     -> (encontradas [(score, [x, y] centro para tocar)], mejor score visto)"""
-    thr = THUMB_THR if thr is None else thr
-    tc, te = _tfeats(tm)
+    tc, te = feats
     if not tc or not te:
         return [], -1.0
     x0, y0, x1, y1 = layout["grid"]
     cols, rows = int(layout.get("cols", 3)), int(layout.get("rows", 3))
     pw, ph = (x1 - x0) / cols, (y1 - y0) / rows
-    sx, sy = TW / (pw * (1 - 2 * INNER)), TH / (ph * (1 - 2 * INNER))
-    mx = SHIFT / sx
+    sx, sy = nw / win_w, nh / win_h
+    mx = shift / sx
     W, H = round((x1 - x0 + 2 * mx) * sx), round((y1 - y0) * sy)
-    if H < TH:
+    if H < nh or W < nw:
         return [], -1.0
     sxa, sya = W / (x1 - x0 + 2 * mx), H / (y1 - y0)
     chans = _rgb(M._crop(frame, M._px_rect(frame, [x0 - mx, y0, x1 + mx, y1])), W, H)
     hps = [M.highpass(c, W, H) for c in chans]
-    offs = [y * W + x for x, y in MASK]
+    offs = [y * W + x for x, y in mask]
 
     def at(xb, yb, edges=True):
         base = yb * W + xb
@@ -252,9 +253,9 @@ def find_in_grid(frame, layout, tm, thr=None):
     found, best = [], -1.0
     gap = 0.5 * ph * sya                                  # dos piezas no pueden estar mas cerca que esto
     for c in range(cols):
-        xc = round((mx + c * pw + INNER * pw) * sxa)
+        xc = min(W - nw, max(0, round((mx + c * pw + xoff) * sxa)))
         # 1a pasada: solo color (tolera estar corrido); 2a: color + bordes alrededor de los 3 mejores
-        coarse = sorted(((at(xc, yb, False), yb) for yb in range(0, H - TH + 1, STEP)), reverse=True)
+        coarse = sorted(((at(xc, yb, False), yb) for yb in range(0, H - nh + 1, STEP)), reverse=True)
         peaks = []
         for _sc, yb in coarse:
             if len(peaks) >= 3:
@@ -263,13 +264,158 @@ def find_in_grid(frame, layout, tm, thr=None):
                 peaks.append(yb)
         for yp in peaks:
             sc, bx, by = max((at(xb, yb), xb, yb)
-                             for yb in range(max(0, yp - STEP), min(H - TH, yp + STEP) + 1)
-                             for xb in range(max(0, xc - SHIFT), min(W - TW, xc + SHIFT) + 1))
+                             for yb in range(max(0, yp - STEP), min(H - nh, yp + STEP) + 1)
+                             for xb in range(max(0, xc - shift), min(W - nw, xc + shift) + 1))
             best = max(best, sc)
             if sc >= thr:
-                found.append((sc, [x0 - mx + (bx + TW / 2) / sxa, y0 + (by + TH / 2) / sya]))
+                found.append((sc, [x0 - mx + (bx + nw / 2) / sxa, y0 + (by + nh / 2) / sya]))
     found.sort(key=lambda t: -t[0])
     return found, best
+
+
+def find_in_grid(frame, layout, tm, thr=None):
+    """Busca la miniatura (de la pantalla de pieza) en la cuadricula visible, este como este el scroll."""
+    x0, y0, x1, y1 = layout["grid"]
+    pw = (x1 - x0) / int(layout.get("cols", 3))
+    ph = (y1 - y0) / int(layout.get("rows", 3))
+    return _slide(frame, layout, _tfeats(tm), TW, TH, MASK, pw * (1 - 2 * INNER), ph * (1 - 2 * INNER),
+                  INNER * pw, THUMB_THR if thr is None else thr)
+
+
+# ---------- iconos de la pantalla de Equipamiento (las 6 piezas en una sola captura)
+# El dibujo es el mismo que en la cuadricula pero mas chico y sin pulgar ni numero (van abajo, fuera del
+# icono). En la cuadricula el icono mide icon_k x el ancho de la celda (fijo por celular): se mide solo al
+# guardar, comparando con la pieza seleccionada de cada pantalla.
+IN = 24                     # icono comparado a 24x24
+ICON_PAD = 0.12             # sin el marco del icono
+ICON_THR = 0.62
+ICON_KS = [round(0.50 + 0.01 * i, 2) for i in range(41)]     # 0.50 .. 0.90 (0.02 de error ya baja mucho)
+
+
+def _ikeep(x, y):
+    fx, fy = (x + 0.5) / IN, (y + 0.5) / IN
+    if fx < 0.25 and fy < 0.25:
+        return False        # elemento (armas)
+    if fx > 0.70 and fy < 0.30:
+        return False        # retrato de quien la trae puesta (en la cuadricula)
+    if fx > 0.75 and fy > 0.75:
+        return False        # esquina del marco
+    return True
+
+
+IMASK = [(x, y) for y in range(IN) for x in range(IN) if _ikeep(x, y)]
+OVERVIEW_KEYS = [("icon_arma", "Icono del arma", "rect"), ("icons", "Iconos de armadura", "rect")]
+
+
+def overview_missing(data):
+    return [label for key, label, _kind in OVERVIEW_KEYS if not data["layout"].get(key)]
+
+
+def icon_rects(layout, aspect):
+    """Rectangulos de los 6 iconos en Equipamiento. 'icons' va del borde de arriba del yelmo al de abajo
+    de las grebas; cada icono es cuadrado (aspect = ancho/alto del frame en pixeles)."""
+    out = {}
+    if layout.get("icon_arma"):
+        out["arma"] = list(layout["icon_arma"])
+    if layout.get("icons"):
+        x0, y0, x1, y1 = layout["icons"]
+        ih = (x1 - x0) * aspect
+        step = max(0.0, (y1 - y0 - ih) / 4)
+        for i, key in enumerate(("cabeza", "pecho", "brazos", "cintura", "piernas")):
+            out[key] = [x0, y0 + i * step, x1, y0 + i * step + ih]
+    return out
+
+
+def icon_template(frame, rect):
+    img = M._crop(frame, M._px_rect(frame, rect))
+    w, h = img.width(), img.height()
+    img = img.copy(round(w * ICON_PAD), round(h * ICON_PAD), round(w * (1 - 2 * ICON_PAD)),
+                   round(h * (1 - 2 * ICON_PAD)))
+    return {"rgb": [list(c) for c in _rgb(img, IN, IN)]}
+
+
+def _ifeats(tm):
+    col, edge = [], []
+    for c in tm["rgb"]:
+        hp = M.highpass(c, IN, IN)
+        for x, y in IMASK:
+            col.append(c[y * IN + x])
+            edge.append(hp[y * IN + x])
+    return M._prep(col), M._prep(edge)
+
+
+def _icon_win(frame, layout, k):
+    x0, _y0, x1, _y1 = layout["grid"]
+    pw = (x1 - x0) / int(layout.get("cols", 3))
+    ww = k * pw
+    return ww, ww * frame.width() / max(1, frame.height()), (pw - ww) / 2
+
+
+def find_icon(frame, layout, tm, k, thr=None):
+    """Busca el icono de Equipamiento en la cuadricula visible (tamaño icon_k)."""
+    ww, wh, xoff = _icon_win(frame, layout, k)
+    return _slide(frame, layout, _ifeats(tm), IN, IN, IMASK, ww, wh, xoff,
+                  ICON_THR if thr is None else thr, shift=4)
+
+
+def find_icon_near(frame, layout, tm, k, thr=None):
+    """find_icon con el tamaño medido y uno arriba y uno abajo."""
+    found, best = [], -1.0
+    for kk in (k - 0.01, k, k + 0.01):
+        h, b = find_icon(frame, layout, tm, kk, thr)
+        found += h
+        best = max(best, b)
+    return merge_hits(found, layout), best
+
+
+def merge_hits(hits, layout):
+    """Junta candidatos de varias busquedas: dos a menos de media celda son la misma pieza."""
+    x0, y0, x1, y1 = layout["grid"]
+    pw = (x1 - x0) / int(layout.get("cols", 3))
+    ph = (y1 - y0) / int(layout.get("rows", 3))
+    out = []
+    for sc, p in sorted(hits, key=lambda t: -t[0]):
+        if all(abs(p[0] - q[0]) > pw / 2 or abs(p[1] - q[1]) > ph / 2 for _s, q in out):
+            out.append((sc, p))
+    return out
+
+
+def icon_k_in_cell(frame, layout, cell_index, tm):
+    """¿De que tamaño sale el icono en la cuadricula? Prueba tamaños en la celda donde se sabe que esta
+    (la seleccionada al guardar). -> (k, score)"""
+    x0, y0, x1, y1 = layout["grid"]
+    cols, rows = int(layout.get("cols", 3)), int(layout.get("rows", 3))
+    pw, ph = (x1 - x0) / cols, (y1 - y0) / rows
+    r, c = divmod(cell_index, cols)
+    one = dict(layout, grid=[x0 + c * pw, y0 + r * ph, x0 + (c + 1) * pw, y0 + (r + 1) * ph], cols=1, rows=1)
+    best = (-1.0, None)
+    for k in ICON_KS:
+        _hits, sc = find_icon(frame, one, tm, k, thr=2.0)
+        if sc > best[0]:
+            best = (sc, k)
+    return best[1], best[0]
+
+
+def icon_score(frame, rect, tm):
+    """El icono que esta ahora en Equipamiento vs el guardado (misma pantalla, +/- 2 px)."""
+    x0, y0, x1, y1 = rect
+    w, h = x1 - x0, y1 - y0
+    m = 2.0 / IN
+    big = [x0 + w * (ICON_PAD - m * (1 - 2 * ICON_PAD)), y0 + h * (ICON_PAD - m * (1 - 2 * ICON_PAD)),
+           x1 - w * (ICON_PAD - m * (1 - 2 * ICON_PAD)), y1 - h * (ICON_PAD - m * (1 - 2 * ICON_PAD))]
+    n = IN + 4
+    chans = _rgb(M._crop(frame, M._px_rect(frame, big)), n, n)
+    hps = [M.highpass(c, n, n) for c in chans]
+    tc, te = _ifeats(tm)
+    best = -1.0
+    for dy in range(5):
+        for dx in range(5):
+            offs = [(y + dy) * n + x + dx for x, y in IMASK]
+            qc = M._prep([c[o] for c in chans for o in offs])
+            qe = M._prep([hp[o] for hp in hps for o in offs])
+            if qc and qe and tc and te:
+                best = max(best, (_dot(tc, qc) + _dot(te, qe)) / 2)
+    return best
 
 
 def selected_cell(frame, layout):
@@ -344,7 +490,8 @@ class SetJob:
         L = data["layout"]
         cells = cell_rects(L, pad=0.0)
         pieces = {}
-        overview = self._capture_overview(name, slots)
+        overview, icons = self._capture_overview(name, slots, L)
+        ks = []
         for key, label, route in slots:
             self._check()
             if not route:
@@ -356,38 +503,63 @@ class SetJob:
             pieces[key] = {"title": grab(f, L["title"]), "equipped": grab(f, L["equipped"]),
                            "tmpl": template(f, cells[sel]),
                            "preview": save_previews(name, f, L, cells[sel], key)}
-            self.log(f"  {label}: guardada (miniatura de la celda {sel + 1})")
+            msg = f"  {label}: guardada (miniatura de la celda {sel + 1})"
+            if key in icons:
+                pieces[key]["icon"] = icons[key]
+                k, sc = icon_k_in_cell(f, L, sel, icons[key])
+                msg += f"; icono de Equipamiento en la celda: {sc:.2f} (tamaño {k})"
+                if k and sc >= 0.6:
+                    ks.append(k)
+            self.log(msg)
         if not pieces:
             raise SetError("no se guardo ninguna pieza")
+        icon_k = sorted(ks)[len(ks) // 2] if ks else None
 
         def put(d):
             d["sets"][name] = {"pieces": pieces, "saved": datetime.datetime.now().isoformat(timespec="minutes"),
                                "overview": overview}
+            if icon_k:
+                d["layout"]["icon_k"] = icon_k
         update(put, self.path)
+        if icons and icon_k:
+            self.log(f"  Tamaño del icono en la cuadricula: {icon_k} (de {len(ks)} piezas)")
+        elif icons:
+            self.log("  (no pude medir el tamaño del icono en la cuadricula; se busca solo con la miniatura)")
         self.log(f"Set '{name}' guardado ({len(pieces)} piezas).")
 
-    def _capture_overview(self, name, slots):
-        """Captura completa de la pantalla de equipamiento (las 6 piezas con nombre, rareza y efectos del set):
-        la vista previa del set y, mas adelante, lo que se puede leer con OCR."""
+    def _parent(self, slots):
         route = next((r for _k, _l, r in slots if r), None)
-        parent = route.rstrip("/").rsplit("/", 1)[0] if route else ""
+        return route.rstrip("/").rsplit("/", 1)[0] if route else ""
+
+    def _capture_overview(self, name, slots, L):
+        """Captura completa de la pantalla de Equipamiento (las 6 piezas con nombre, rareza y efectos del set) y,
+        si esta calibrada, los 6 iconos. -> (ruta de la captura, {pieza: icono})"""
+        parent = self._parent(slots)
         if not parent:
-            return ""
+            return "", {}
         try:
             self._goto("Equipamiento", parent)
         except SetError as exc:
             self.log(f"  (sin captura de equipamiento: {exc})")
-            return ""
+            return "", {}
         d = preview_dir(name)
         d.mkdir(parents=True, exist_ok=True)
+        frame = self.frames()
+        icons = {}
+        rects = icon_rects(L, frame.width() / max(1, frame.height()))
+        for key, _label, route in slots:
+            if route and key in rects:
+                icons[key] = icon_template(frame, rects[key])
+                M._crop(frame, M._px_rect(frame, rects[key])).scaledToHeight(
+                    72, Qt.TransformationMode.SmoothTransformation).save(str(d / f"{key}_icon.png"), "PNG")
         path = d / "equipamiento.png"
-        img = self.frames()
+        img = frame
         if img.width() > 1600:
             img = img.scaledToWidth(1600, Qt.TransformationMode.SmoothTransformation)
-        if img.save(str(path), "PNG"):
-            self.log("  Equipamiento: captura guardada")
-            return str(path)
-        return ""
+        ok = img.save(str(path), "PNG")
+        self.log("  Equipamiento: captura guardada" + (f" + {len(icons)} iconos" if icons else
+                                                       " (iconos sin calibrar: overlay > Editar)"))
+        return (str(path) if ok else ""), icons
 
     # ---------- aplicar
     def apply(self, name):
@@ -419,8 +591,32 @@ class SetJob:
             self.log(f"  {label}: titulo {t:.2f}, 'Equipado en' {e:.2f} -> la busco")
             ok, why = self._find_and_equip(label, piece, L, key)
             result.append(f"{label}: " + ("✓ equipada" if ok else f"✗ {why}"))
+        result += self._verify(st, slots, L)
         self.log(f"Set '{name}': " + " · ".join(result))
         return result
+
+    def _verify(self, st, slots, L):
+        """Al final, en Equipamiento: ¿los 6 iconos son los guardados?"""
+        keys = [(k, lbl) for k, lbl, r in slots if r and (st["pieces"].get(k) or {}).get("icon")]
+        parent = self._parent(slots)
+        if not keys or not parent:
+            return []
+        try:
+            self._goto("Equipamiento", parent)
+        except SetError as exc:
+            return [f"verificacion: {exc}"]
+        f = self.frames()
+        self._dbg(f, "verificacion")
+        rects = icon_rects(L, f.width() / max(1, f.height()))
+        good = 0
+        for k, lbl in keys:
+            if k not in rects:
+                continue
+            sc = icon_score(f, rects[k], st["pieces"][k]["icon"])
+            ok = sc >= VERIFY_THR
+            good += ok
+            self.log(f"  verificacion {lbl}: {'✓' if ok else '✗'} ({sc:.2f})")
+        return [f"verificacion en Equipamiento: {good}/{len(keys)}"]
 
     def _find_and_equip(self, label, piece, L, key="pieza"):
         """Busca la miniatura en la cuadricula sin tocar (deslizandola por cada columna, sirve aunque el scroll
@@ -435,8 +631,13 @@ class SetJob:
             area = M.gray(M._crop(f, M._px_rect(f, L["grid"])), 32, 32)
             self.status(f"{label}: revisando la cuadricula (pagina {page + 1})")
             hits, best = find_in_grid(f, L, tm)
+            msg = f"  {label}: pagina {page + 1}, miniatura {best:.2f}"
+            if piece.get("icon") and L.get("icon_k"):
+                ih, ib = find_icon_near(f, L, piece["icon"], L["icon_k"])
+                hits = merge_hits(hits + ih, L)
+                msg += f", icono {ib:.2f}"
             self._dbg(f, f"{key}_p{page + 1}")
-            self.log(f"  {label}: pagina {page + 1}, {len(hits)} parecida(s), mejor {best:.2f}")
+            self.log(msg + f" -> {len(hits)} parecida(s)")
             for sc, pos in hits[:3]:
                 self._check()
                 tapped += 1

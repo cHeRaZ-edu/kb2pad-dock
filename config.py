@@ -253,6 +253,7 @@ DEFAULT_CONFIG = {
         "profile_toggle": "KEY_L",   # Alt + L: alterna entre los dos perfiles de video (reabre la ventana)
         "cool_toggle": "KEY_E",      # Alt + E: perfil Enfriar y de regreso al que tenias
         "set_save": "KEY_U",         # Alt + U: guardar el set que traes puesto (MH Outlanders), sin ir a la app
+        "set_pick": "KEY_A",         # Alt + A: escoger un set guardado y aplicarlo
     },
     "sticks": {   # (arriba, abajo, izquierda, derecha)
         "move": ["KEY_W", "KEY_S", "KEY_A", "KEY_D"],
@@ -774,7 +775,8 @@ def validate(cfg):
 
     hotkeys, names = {}, set()
     for k, label in (("chat", "Chat"), ("mode_back", "Volver de modo"), ("profile_toggle", "Perfil de video"),
-                     ("cool_toggle", "Perfil Enfriar"), ("set_save", "Guardar set")):
+                     ("cool_toggle", "Perfil Enfriar"), ("set_save", "Guardar set"),
+                     ("set_pick", "Aplicar set")):
         hk = cfg["special"].get(k) or ""
         if hk and check(hk, f"Atajo {label}"):
             if hk in hotkeys:

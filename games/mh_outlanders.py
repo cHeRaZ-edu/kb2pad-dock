@@ -10,9 +10,9 @@ Las rutas se guardan en CONFIG_DIR/mh_outlanders_rutas.json.
 """
 import shutil
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QEvent, QSize, pyqtSignal
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QLineEdit, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
                              QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -70,6 +70,107 @@ class QuickSaveDialog(QDialog):
         self.edit.setFocus()
         ok = self.exec() == QDialog.DialogCode.Accepted
         return self.edit.text().strip() if ok else ""
+
+
+def set_strip(name, pieces, size=34):
+    """Los 6 iconos de un set en una fila (para la lista de Alt + A)."""
+    pix = QPixmap(size * 6 + 5 * 3, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    d = SETS.preview_dir(name)
+    for i, (key, _label) in enumerate(SETS.SLOTS):
+        pc = pieces.get(key) or {}
+        src = QPixmap(str(d / f"{key}_icon.png")) if pc.get("icon") else QPixmap()
+        if src.isNull() and (pc.get("preview") or {}).get("thumb"):
+            src = QPixmap(pc["preview"]["thumb"])
+        x = i * (size + 3)
+        p.setPen(QColor("#5a4a1e"))
+        p.drawRect(x, 0, size - 1, size - 1)
+        if not src.isNull():
+            s = src.scaled(size - 4, size - 4, Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap(x + (size - s.width()) // 2, (size - s.height()) // 2, s)
+    p.end()
+    return pix
+
+
+class QuickPickDialog(QDialog):
+    """Ventanita encima del juego (Alt + A): tus sets con sus 6 iconos. Escribe para filtrar, flechas para
+    elegir, Enter aplica, Esc cancela."""
+
+    def __init__(self, current=None):
+        super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.FramelessWindowHint)
+        self.setWindowTitle("Aplicar set")
+        self.setStyleSheet("QDialog{background:#14171c;border:1px solid #d29922;border-radius:8px}"
+                           "QLabel{color:#e6edf3} QLineEdit{background:#0d1117;color:#e6edf3;border:1px solid "
+                           "#30363d;border-radius:4px;padding:6px;font-size:15px} QListWidget{background:#0d1117;"
+                           "color:#e6edf3;border:1px solid #30363d;font-size:14px} QListWidget::item{padding:4px}"
+                           "QListWidget::item:selected{background:#3a2f12;color:#f0c75e}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.addWidget(QLabel("<b>Aplicar un set</b>"))
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText("escribe para filtrar")
+        self.edit.textChanged.connect(self._filter)
+        self.edit.returnPressed.connect(self.accept)
+        self.edit.installEventFilter(self)
+        lay.addWidget(self.edit)
+        self.lst = QListWidget()
+        self.lst.setIconSize(QSize(34 * 6 + 15, 34))
+        self.lst.itemActivated.connect(lambda *_: self.accept())
+        data = SETS.load()["sets"]
+        for name in sorted(data, key=str.lower):
+            it = QListWidgetItem(QIcon(set_strip(name, data[name].get("pieces") or {})), "  " + name)
+            it.setData(Qt.ItemDataRole.UserRole, name)
+            self.lst.addItem(it)
+            if name == current:
+                self.lst.setCurrentItem(it)
+        if self.lst.currentRow() < 0 and self.lst.count():
+            self.lst.setCurrentRow(0)
+        self.lst.setFixedHeight(min(8, max(1, self.lst.count())) * 46 + 6)
+        lay.addWidget(self.lst)
+        hint = QLabel("↑ ↓ elegir · Enter aplicar · Esc cancelar")
+        hint.setStyleSheet("color:#8b949e")
+        lay.addWidget(hint)
+        self.setFixedWidth(560)
+
+    def eventFilter(self, obj, ev):
+        if obj is self.edit and ev.type() == QEvent.Type.KeyPress and ev.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            vis = [i for i in range(self.lst.count()) if not self.lst.item(i).isHidden()]
+            if vis:
+                cur = self.lst.currentRow()
+                pos = vis.index(cur) if cur in vis else -1
+                pos = max(0, pos - 1) if ev.key() == Qt.Key.Key_Up else min(len(vis) - 1, pos + 1)
+                self.lst.setCurrentRow(vis[pos])
+            return True
+        return super().eventFilter(obj, ev)
+
+    def _filter(self, text):
+        t = text.strip().lower()
+        first = None
+        for i in range(self.lst.count()):
+            it = self.lst.item(i)
+            hide = bool(t) and t not in it.data(Qt.ItemDataRole.UserRole).lower()
+            it.setHidden(hide)
+            if not hide and first is None:
+                first = i
+        cur = self.lst.currentItem()
+        if first is not None and (cur is None or cur.isHidden()):
+            self.lst.setCurrentRow(first)
+
+    def ask(self):
+        scr = QApplication.primaryScreen().availableGeometry()
+        self.adjustSize()
+        self.move(scr.center().x() - self.width() // 2, scr.top() + scr.height() // 5)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.edit.setFocus()
+        if self.exec() != QDialog.DialogCode.Accepted:
+            return ""
+        it = self.lst.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it and not it.isHidden() else ""
 
 
 class MHOutlandersTab(QWidget):

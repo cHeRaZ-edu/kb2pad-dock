@@ -710,7 +710,24 @@ class Overlay(QObject):
 
     # ---------- arranque / cierre
     def start(self):
+        self.headless = bool(self.cfg.get("headless"))
         self._follow()
+        self.geo_timer.start()
+        if self.headless:
+            self._log("Rutas sin ventanas (para un set): se cierra solo al terminar.")
+        else:
+            self.show_windows()
+        self.refresh()
+        self.touch.connect_async(lambda w, h: self.b.aspect.emit(w / h))
+        if self.source.fake:
+            self._aspect(self.source.fake[0].width() / max(1, self.source.fake[0].height()))
+        threading.Thread(target=self._live, daemon=True).start()
+        if not self.headless:
+            self._log("Overlay de rutas abierto. Elige una ruta en el navbar; con '+ Ruta' creas hijas.")
+
+    def show_windows(self):
+        """Muestra el lienzo y el panel (si arranco sin ventanas para un set y luego pides el overlay)."""
+        self.headless = False
         self.canvas.show()
         self.panel.show()
         self._place_panel()
@@ -719,14 +736,8 @@ class Overlay(QObject):
                 self._log("Windows no dejo ocultar el overlay de la captura: si el reconocimiento falla, "
                           "mueve el panel fuera del juego.")
                 break
-        self.geo_timer.start()
         self.raiser.start()
-        self.refresh()
-        self.touch.connect_async(lambda w, h: self.b.aspect.emit(w / h))
-        if self.source.fake:
-            self._aspect(self.source.fake[0].width() / max(1, self.source.fake[0].height()))
-        threading.Thread(target=self._live, daemon=True).start()
-        self._log("Overlay de rutas abierto. Elige una ruta en el navbar; con '+ Ruta' creas hijas.")
+        self.canvas.update()
 
     def quit(self):
         if self.closing:
@@ -1121,6 +1132,14 @@ class Overlay(QObject):
     # ---------- sets: comandos de la pestaña (por stdin)
     def command(self, c):
         what = c.get("cmd")
+        if what == "show":
+            if self.headless:
+                self.show_windows()
+                self._log("Overlay de rutas abierto.")
+            else:
+                self.panel.raise_()
+                self.panel.activateWindow()
+            return
         if what == "set_stop":
             self.job_stop.set()
             if self.runner and self.runner.running:
@@ -1173,6 +1192,8 @@ class Overlay(QObject):
         self.canvas.status = ""
         self.canvas.update()
         say("@sets")
+        if self.headless:
+            QTimer.singleShot(300, self.quit)     # sin ventanas: era solo para el set
 
     def set_edit(self, on):
         """Modo edicion: solo asi se ven y se mueven los puntos y los testigos (un clic suelto ya no los mueve)."""
@@ -1266,6 +1287,9 @@ class Overlay(QObject):
                 self.assumed = self.runner.assumed
         elif d.get("paused"):
             self.canvas.status = f"⏸ {d.get('reason', '')}   ·   F8 seguir · F10 paso · F11 fase · Shift+F5 detener"
+            if getattr(self, "headless", False):
+                self.show_windows()               # una ruta se atoro: aparece el overlay para que lo arregles
+                self._log("La ruta se pauso: se abrio el overlay para que la revises (F8 sigue).")
         elif d.get("stack"):
             to = d.get("to") or ""
             self.canvas.status = f"▶ {d.get('at', '')} → {to}   ·   fase: {d.get('phase', '')}"

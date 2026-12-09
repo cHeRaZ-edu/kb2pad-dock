@@ -21,6 +21,7 @@ import config as C
 import mh_sets as SETS
 import routes as R
 
+PIECE_ROW = 58                 # alto de cada pieza en la vista del set
 DATA_PATH = C.CONFIG_DIR / "mh_outlanders_rutas.json"
 
 
@@ -93,9 +94,9 @@ class MHOutlandersTab(QWidget):
 
         g = QGroupBox("Sets (arma + armaduras del aventurero seleccionado)")
         gl = QVBoxLayout(g)
-        info = QLabel("Primera version, sin OCR: el nombre de cada pieza se compara como imagen. Usa el overlay "
-                      "(si esta cerrado se abre solo) y la pantalla de pieza calibrada (overlay → Editar → 'Pantalla de "
-                      "pieza'). Despues: aventurero, reflexiones, camarada y rostros.")
+        info = QLabel("Sin OCR: cada pieza se reconoce por imagen. Guardar y Aplicar trabajan solos, sin ventanas; el "
+                      "overlay solo hace falta para calibrar (overlay → Editar → 'Pantalla de pieza') o si una ruta se "
+                      "atora (entonces aparece solo). Despues: aventurero, reflexiones, camarada y rostros.")
         info.setWordWrap(True)
         gl.addWidget(info)
         self.lbl_sets = QLabel()
@@ -110,42 +111,48 @@ class MHOutlandersTab(QWidget):
             form.addWidget(QLabel(label + ":"), i // 2, (i % 2) * 2)
             form.addWidget(cmb, i // 2, (i % 2) * 2 + 1)
         gl.addLayout(form)
+        # lista de sets | las 6 piezas en vertical (como en el juego) | vista previa grande
+        body = QHBoxLayout()
         self.lst_sets = QListWidget()
-        self.lst_sets.setMinimumHeight(90)
+        self.lst_sets.setFixedWidth(230)
+        self.lst_sets.setFixedHeight(PIECE_ROW * 6 + 12)
         self.lst_sets.currentItemChanged.connect(lambda *_: self._show_set())
-        gl.addWidget(self.lst_sets)
-        # la pantalla de equipamiento tal como estaba al guardar (el set de un vistazo)
-        self.lbl_overview = QLabel()
-        self.lbl_overview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_overview.setMinimumHeight(260)
-        gl.addWidget(self.lbl_overview)
-        # lo que se busca de cada pieza: su miniatura y su nombre, tal como se capturaron
-        self.set_view = QWidget()
-        self.set_grid = QGridLayout(self.set_view)
-        self.set_grid.setContentsMargins(0, 4, 0, 4)
+        body.addWidget(self.lst_sets)
+        col = QWidget()
+        col.setFixedWidth(300)
+        cl = QVBoxLayout(col)
+        cl.setContentsMargins(6, 0, 6, 0)
+        cl.setSpacing(0)
         self.set_cells = {}
-        for i, (key, label) in enumerate(SETS.SLOTS):
-            r, c = i // 3, (i % 3)
-            cellw = QWidget()
-            cellw.setFixedHeight(172)
-            box = QVBoxLayout(cellw)
-            box.setContentsMargins(0, 0, 0, 0)
-            box.setSpacing(2)
-            cap = QLabel(f"<b>{label}</b>")
-            cap.setFixedHeight(20)
-            th = QLabel()
-            th.setFixedHeight(100)
-            th.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        for key, label in SETS.SLOTS:
+            roww = QWidget()
+            roww.setFixedHeight(PIECE_ROW)
+            rl = QHBoxLayout(roww)
+            rl.setContentsMargins(0, 2, 0, 2)
+            ic = QLabel()
+            ic.setFixedSize(PIECE_ROW - 6, PIECE_ROW - 6)
+            ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ic.setStyleSheet("border:1px solid #5a4a1e;border-radius:3px")
+            txt = QVBoxLayout()
+            txt.setSpacing(0)
+            cap = QLabel(label)
+            cap.setStyleSheet("color:#8b949e;font-size:11px")
             ti = QLabel()
-            ti.setFixedHeight(40)
-            ti.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            for w in (cap, th, ti):
-                box.addWidget(w)
-            self.set_grid.addWidget(cellw, r, c)
-            self.set_cells[key] = (th, ti)
-        self.set_grid.setVerticalSpacing(10)
-        self.set_view.setMinimumHeight(2 * 172 + 10 + 8)      # que el layout no encime las filas
-        gl.addWidget(self.set_view)
+            ti.setFixedHeight(24)
+            txt.addWidget(cap)
+            txt.addWidget(ti)
+            rl.addWidget(ic)
+            rl.addLayout(txt, 1)
+            cl.addWidget(roww)
+            self.set_cells[key] = (ic, ti)
+        cl.addStretch()
+        body.addWidget(col)
+        self.lbl_overview = QLabel()
+        self.lbl_overview.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.lbl_overview.setFixedHeight(PIECE_ROW * 6 + 12)
+        self.lbl_overview.setMinimumWidth(200)
+        body.addWidget(self.lbl_overview, 1)
+        gl.addLayout(body)
         self.lbl_set_info = QLabel()
         self.lbl_set_info.setWordWrap(True)
         gl.addWidget(self.lbl_set_info)
@@ -184,7 +191,7 @@ class MHOutlandersTab(QWidget):
             SETS.update(lambda d: d["slots"].update({k: v for k, v in data["slots"].items() if v}))
         self.lst_sets.clear()
         for name, st in sorted(data["sets"].items()):
-            it = QListWidgetItem(f"{name}   ·   {len(st.get('pieces') or {})} piezas   ·   {st.get('saved', '')}")
+            it = QListWidgetItem(f"{name}\n{len(st.get('pieces') or {})} piezas · {str(st.get('saved', '')).replace('T', ' ')}")
             it.setData(Qt.ItemDataRole.UserRole, name)
             self.lst_sets.addItem(it)
         if self.lst_sets.count():
@@ -208,28 +215,45 @@ class MHOutlandersTab(QWidget):
             self.lbl_overview.clear()
             self.lbl_overview.setText("" if not st else "Sin captura de equipamiento (vuelve a guardar el set)")
         else:
-            w = max(400, self.lbl_overview.width() - 8)
-            self.lbl_overview.setPixmap(ov.scaled(w, 420, Qt.AspectRatioMode.KeepAspectRatio,
+            self.lbl_overview.setPixmap(ov.scaled(max(200, self.lbl_overview.width()), self.lbl_overview.height(),
+                                                  Qt.AspectRatioMode.KeepAspectRatio,
                                                   Qt.TransformationMode.SmoothTransformation))
         old = False
-        for key, (th, ti) in self.set_cells.items():
-            prev = (pieces.get(key) or {}).get("preview") or {}
-            for lbl, what in ((th, "thumb"), (ti, "title")):
-                pix = QPixmap(prev[what]) if prev.get(what) else QPixmap()
-                if pix.isNull():
-                    lbl.clear()
-                    lbl.setText("—" if key not in pieces else "sin vista previa")
-                    old = old or key in pieces
-                else:
-                    lbl.setPixmap(pix.scaledToHeight(lbl.height() - 4, Qt.TransformationMode.SmoothTransformation))
+        d = SETS.preview_dir(name) if name else None
+        for key, (ic, ti) in self.set_cells.items():
+            p = pieces.get(key) or {}
+            prev = p.get("preview") or {}
+            icon = QPixmap(str(d / f"{key}_icon.png")) if d and p.get("icon") else QPixmap()
+            if icon.isNull() and prev.get("thumb"):
+                icon = QPixmap(prev["thumb"])                     # sets sin iconos de Equipamiento
+            title = QPixmap(prev["title"]) if prev.get("title") else QPixmap()
+            if icon.isNull():
+                ic.clear()
+                ic.setText("—")
+            else:
+                ic.setPixmap(icon.scaled(ic.width() - 4, ic.height() - 4, Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation))
+            if title.isNull():
+                ti.clear()
+                ti.setText("" if key not in pieces else "sin vista previa")
+                old = old or key in pieces
+            else:
+                ti.setPixmap(title.scaledToHeight(22, Qt.TransformationMode.SmoothTransformation))
         if not st:
             self.lbl_set_info.setText("")
         elif old or any(not SETS.piece_template(p) for p in pieces.values()):
             self.lbl_set_info.setText("<span style='color:#b08800'>Este set se guardo con una version anterior: "
                                       "ponte el set en el juego y vuelve a guardarlo con el mismo nombre.</span>")
         else:
-            self.lbl_set_info.setText(f"Guardado {st.get('saved', '')} · así se capturó cada pieza (miniatura y "
-                                      "nombre); al aplicar se busca esto.")
+            icons = sum(1 for p in pieces.values() if p.get("icon"))
+            self.lbl_set_info.setText(f"Guardado {st.get('saved', '')}" +
+                                      (" · con iconos de Equipamiento" if icons else
+                                       " · sin iconos de Equipamiento (calibralos y vuelve a guardarlo)"))
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if hasattr(self, "lbl_overview"):
+            self._show_set()
 
     def _slot_changed(self, key):
         val = self.cmb_slots[key].currentData() or ""

@@ -3848,9 +3848,11 @@ class MainWindow(QMainWindow):
             self.blanker.hide()
 
     # ---------- overlay de rutas (MH Outlanders)
-    def open_routes(self):
+    def open_routes(self, headless=False):
+        """headless: sin ventanas, solo para guardar/aplicar un set (ve el juego, toca y navega; se cierra solo)."""
         if self.routes.running():
-            self.append_log("[rutas] el overlay ya esta abierto")
+            if not headless:
+                self.routes.send({"cmd": "show"})     # estaba corriendo un set sin ventanas: mostrarlo
             return
         if not self.game_running():
             QMessageBox.information(self, "Rutas", "Abre el juego primero (Iniciar juego): el overlay va encima "
@@ -3866,17 +3868,18 @@ class MainWindow(QMainWindow):
                             "; el overlay usara toda la pantalla y adb para capturar")
         cfg = {"adb": C.tool_path(sc, "adb"), "scrcpy": C.tool_path(sc, "scrcpy"),
                "serial": C.effective_serial(sc), "wid": wid, "rect": list(geo) if geo else None,
-               "data": str(DATA_PATH)}
+               "data": str(DATA_PATH), "headless": bool(headless)}
         if self.engine_running():
             self.engine.write(b"pause on\n")          # el mouse y el teclado son del overlay mientras editas
-            self.append_log("[rutas] control en pausa mientras el overlay esta abierto")
+            self.append_log("[rutas] control en pausa mientras " +
+                            ("se aplica/guarda el set" if headless else "el overlay esta abierto"))
         self.routes.start(cfg)
 
     def _set_cmd(self, cmd):
         if not self.routes.running():
             if cmd.get("cmd") == "set_stop":
                 return
-            self.open_routes()                        # el overlay es el que ve el juego y toca: se abre solo
+            self.open_routes(headless=True)           # ve el juego y toca, sin mostrar ventanas
             if not self.routes.running():
                 return                                # (no se pudo: el juego esta cerrado, ya se aviso)
         self.routes.send(cmd)                         # si apenas arranco, la orden espera en su stdin
@@ -3884,7 +3887,7 @@ class MainWindow(QMainWindow):
     def _routes_closed(self):
         if self.engine_running():
             self.engine.write(b"pause off\n")
-            self.append_log("[rutas] overlay cerrado: control activo otra vez")
+            self.append_log("[rutas] rutas cerradas: control activo otra vez")
         if self.t_mh is not None:
             self.t_mh.reload()
 

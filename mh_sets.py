@@ -21,6 +21,8 @@ Limitacion conocida: si mejoraste la pieza (IV -> V) el titulo cambia y ya no co
 """
 import datetime
 import random
+import re
+import shutil
 import time
 
 from PyQt6.QtCore import Qt
@@ -30,6 +32,7 @@ import config as C
 import macros as M
 
 SETS_PATH = C.CONFIG_DIR / "mh_outlanders_sets.json"
+PREVIEW_DIR = C.CONFIG_DIR / "mh_outlanders_sets"      # recortes para ver que se guardo (no se usan para comparar)
 SLOTS = [("arma", "Arma"), ("cabeza", "Cabeza"), ("pecho", "Pecho"), ("brazos", "Brazos"),
          ("cintura", "Cintura"), ("piernas", "Piernas")]
 GUESS = {"arma": ("arma",), "cabeza": ("yelmo", "cabeza", "casco"), "pecho": ("cota", "pecho"),
@@ -78,6 +81,29 @@ def guess_slots(paths):
                 out[slot] = p
                 break
     return out
+
+
+def preview_dir(name):
+    safe = re.sub(r"[^\w\- ]", "_", name).strip() or "set"
+    return PREVIEW_DIR / safe
+
+
+def save_previews(name, frame, layout, cell, key):
+    """Recortes en color de la pieza: su miniatura y su nombre, para mostrarlos en la pestaña."""
+    d = preview_dir(name)
+    d.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for what, rect, h in (("thumb", cell, 96), ("title", layout["title"], 36)):
+        img = M._crop(frame, M._px_rect(frame, rect))
+        img = img.scaledToHeight(h, Qt.TransformationMode.SmoothTransformation)
+        path = d / f"{key}_{what}.png"
+        if img.save(str(path), "PNG"):
+            out[what] = str(path)
+    return out
+
+
+def delete_previews(name):
+    shutil.rmtree(preview_dir(name), ignore_errors=True)
 
 
 def layout_missing(data):
@@ -266,6 +292,7 @@ class SetJob:
         L = data["layout"]
         cells = cell_rects(L)
         pieces = {}
+        overview = self._capture_overview(name, slots)
         for key, label, route in slots:
             self._check()
             if not route:
@@ -275,15 +302,40 @@ class SetJob:
             f = self.frames()
             sel = selected_cell(f, L)
             pieces[key] = {"title": grab(f, L["title"]), "equipped": grab(f, L["equipped"]),
-                           "thumb2": thumb(f, cells[sel])}
+                           "thumb2": thumb(f, cells[sel]),
+                           "preview": save_previews(name, f, L, cell_rects(L, pad=0.0)[sel], key)}
             self.log(f"  {label}: guardada (miniatura de la celda {sel + 1})")
         if not pieces:
             raise SetError("no se guardo ninguna pieza")
 
         def put(d):
-            d["sets"][name] = {"pieces": pieces, "saved": datetime.datetime.now().isoformat(timespec="minutes")}
+            d["sets"][name] = {"pieces": pieces, "saved": datetime.datetime.now().isoformat(timespec="minutes"),
+                               "overview": overview}
         update(put, self.path)
         self.log(f"Set '{name}' guardado ({len(pieces)} piezas).")
+
+    def _capture_overview(self, name, slots):
+        """Captura completa de la pantalla de equipamiento (las 6 piezas con nombre, rareza y efectos del set):
+        la vista previa del set y, mas adelante, lo que se puede leer con OCR."""
+        route = next((r for _k, _l, r in slots if r), None)
+        parent = route.rstrip("/").rsplit("/", 1)[0] if route else ""
+        if not parent:
+            return ""
+        try:
+            self._goto("Equipamiento", parent)
+        except SetError as exc:
+            self.log(f"  (sin captura de equipamiento: {exc})")
+            return ""
+        d = preview_dir(name)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / "equipamiento.png"
+        img = self.frames()
+        if img.width() > 1600:
+            img = img.scaledToWidth(1600, Qt.TransformationMode.SmoothTransformation)
+        if img.save(str(path), "PNG"):
+            self.log("  Equipamiento: captura guardada")
+            return str(path)
+        return ""
 
     # ---------- aplicar
     def apply(self, name):

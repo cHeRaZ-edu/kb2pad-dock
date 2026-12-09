@@ -12,7 +12,7 @@ import shutil
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
                              QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -111,8 +111,44 @@ class MHOutlandersTab(QWidget):
             form.addWidget(cmb, i // 2, (i % 2) * 2 + 1)
         gl.addLayout(form)
         self.lst_sets = QListWidget()
-        self.lst_sets.setMinimumHeight(110)
+        self.lst_sets.setMinimumHeight(90)
+        self.lst_sets.currentItemChanged.connect(lambda *_: self._show_set())
         gl.addWidget(self.lst_sets)
+        # la pantalla de equipamiento tal como estaba al guardar (el set de un vistazo)
+        self.lbl_overview = QLabel()
+        self.lbl_overview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_overview.setMinimumHeight(260)
+        gl.addWidget(self.lbl_overview)
+        # lo que se busca de cada pieza: su miniatura y su nombre, tal como se capturaron
+        self.set_view = QWidget()
+        self.set_grid = QGridLayout(self.set_view)
+        self.set_grid.setContentsMargins(0, 4, 0, 4)
+        self.set_cells = {}
+        for i, (key, label) in enumerate(SETS.SLOTS):
+            r, c = i // 3, (i % 3)
+            cellw = QWidget()
+            cellw.setFixedHeight(172)
+            box = QVBoxLayout(cellw)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(2)
+            cap = QLabel(f"<b>{label}</b>")
+            cap.setFixedHeight(20)
+            th = QLabel()
+            th.setFixedHeight(100)
+            th.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ti = QLabel()
+            ti.setFixedHeight(40)
+            ti.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            for w in (cap, th, ti):
+                box.addWidget(w)
+            self.set_grid.addWidget(cellw, r, c)
+            self.set_cells[key] = (th, ti)
+        self.set_grid.setVerticalSpacing(10)
+        self.set_view.setMinimumHeight(2 * 172 + 10 + 8)      # que el layout no encime las filas
+        gl.addWidget(self.set_view)
+        self.lbl_set_info = QLabel()
+        self.lbl_set_info.setWordWrap(True)
+        gl.addWidget(self.lbl_set_info)
         row = QHBoxLayout()
         for text, slot in (("Guardar set actual...", self._save_set), ("Aplicar", self._apply_set),
                            ("Borrar", self._delete_set), ("Detener", lambda: self.set_cmd.emit({"cmd": "set_stop"}))):
@@ -151,10 +187,45 @@ class MHOutlandersTab(QWidget):
             it = QListWidgetItem(f"{name}   ·   {len(st.get('pieces') or {})} piezas   ·   {st.get('saved', '')}")
             it.setData(Qt.ItemDataRole.UserRole, name)
             self.lst_sets.addItem(it)
+        if self.lst_sets.count():
+            self.lst_sets.setCurrentRow(0)
+        self._show_set()
         miss = SETS.layout_missing(data)
         self.lbl_sets.setText("Pantalla de pieza calibrada ✓" if not miss else
                               "<span style='color:#b08800'>Falta calibrar en el overlay: " + ", ".join(miss) +
                               "</span>")
+
+    def _show_set(self):
+        name = self._current_set()
+        st = SETS.load()["sets"].get(name) if name else None
+        pieces = (st or {}).get("pieces") or {}
+        ov = QPixmap((st or {}).get("overview") or "")
+        if ov.isNull():
+            self.lbl_overview.clear()
+            self.lbl_overview.setText("" if not st else "Sin captura de equipamiento (vuelve a guardar el set)")
+        else:
+            w = max(400, self.lbl_overview.width() - 8)
+            self.lbl_overview.setPixmap(ov.scaled(w, 420, Qt.AspectRatioMode.KeepAspectRatio,
+                                                  Qt.TransformationMode.SmoothTransformation))
+        old = False
+        for key, (th, ti) in self.set_cells.items():
+            prev = (pieces.get(key) or {}).get("preview") or {}
+            for lbl, what in ((th, "thumb"), (ti, "title")):
+                pix = QPixmap(prev[what]) if prev.get(what) else QPixmap()
+                if pix.isNull():
+                    lbl.clear()
+                    lbl.setText("—" if key not in pieces else "sin vista previa")
+                    old = old or key in pieces
+                else:
+                    lbl.setPixmap(pix.scaledToHeight(lbl.height() - 4, Qt.TransformationMode.SmoothTransformation))
+        if not st:
+            self.lbl_set_info.setText("")
+        elif old or any("thumb2" not in p for p in pieces.values()):
+            self.lbl_set_info.setText("<span style='color:#b08800'>Este set se guardo con una version anterior: "
+                                      "ponte el set en el juego y vuelve a guardarlo con el mismo nombre.</span>")
+        else:
+            self.lbl_set_info.setText(f"Guardado {st.get('saved', '')} · así se capturó cada pieza (miniatura y "
+                                      "nombre); al aplicar se busca esto.")
 
     def _slot_changed(self, key):
         val = self.cmb_slots[key].currentData() or ""
@@ -191,6 +262,7 @@ class MHOutlandersTab(QWidget):
                 QMessageBox.StandardButton.Yes:
             return
         SETS.update(lambda d: d["sets"].pop(name, None))
+        SETS.delete_previews(name)
         self.reload_sets()
 
     # ---------- depurador (lo manda el overlay)

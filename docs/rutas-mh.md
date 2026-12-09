@@ -97,7 +97,7 @@ Guarda y vuelve a poner el arma y las 5 armaduras del aventurero que esté selec
    - **Botón Equipar:** abajo a la derecha.
 
    Se dibuja en morado.
-3. **Guardar set actual…** (pestaña, con el set puesto): visita las 6 pantallas y guarda el título, la línea "Equipado en" y la miniatura de la celda seleccionada (la del borde amarillo, que es la equipada).
+3. **Guardar set actual…** (pestaña, con el set puesto): captura la pantalla de equipamiento completa (la vista previa del set en la pestaña; más adelante, de ahí se puede leer con OCR), visita las 6 pantallas y guarda el título, la línea "Equipado en" y la miniatura de la celda seleccionada (la del borde amarillo, que es la equipada).
 4. **Aplicar:** en cada pieza, si el título ya coincide, la deja. Si no:
    1. Escanea **toda la cuadrícula sin tocar**. Compara la miniatura en color y por bordes, ignorando las esquinas de cada celda: retrato de quien la trae puesta, pulgar, rareza y elemento.
    2. Solo toca la celda parecida y confirma con el título.
@@ -106,6 +106,7 @@ Guarda y vuelve a poner el arma y las 5 armaduras del aventurero que esté selec
 
    Al final te da un resumen por pieza.
 5. **Detener** corta en cualquier momento.
+6. Al seleccionar un set en la lista se ve **cómo se guardó**: la pantalla de equipamiento de ese momento y, abajo, la miniatura y el nombre de cada pieza tal como se van a buscar.
 
 Limitaciones:
 - **Piezas mejoradas:** si mejoraste una pieza (IV → V), el título cambia y ya no coincide. Vuelve a guardar el set.

@@ -47,6 +47,7 @@ TITLE_THR = 0.80            # el mismo nombre da ~0.94-0.97; otra pieza < 0.4 (c
 EQUIPPED_THR = 0.80
 VERIFY_THR = 0.80           # icono en Equipamiento: el mismo da ~0.97-1.0, otro < 0.4
 THUMB_THR = 0.60            # miniatura: la correcta da ~0.77-0.91 (entre capturas), las demas < 0.65
+POSE_WAIT = 2.5            # captura de Equipamiento al guardar: que el personaje ya haya posado
 SCREEN_WAIT = 0.7           # al entrar a la pantalla de pieza (animacion)
 CELL_WAIT = 0.4             # tras tocar una celda, el panel cambia (luego se espera al titulo)
 TITLE_WAIT = 3.0            # maximo para que el titulo / 'Equipado en' aparezca
@@ -308,6 +309,28 @@ IMASK = [(x, y) for y in range(IN) for x in range(IN) if _ikeep(x, y)]
 OVERVIEW_KEYS = [("icon_arma", "Icono del arma", "rect"), ("icons", "Iconos de armadura", "rect")]
 
 
+def summary(what, name, out, error=None):
+    """Resumen corto para la notificacion: {"ok", "title", "body"}."""
+    if error:
+        verb = "guardar" if what == "set_save" else "aplicar"
+        return {"ok": False, "title": f"No se pudo {verb} '{name}'", "body": str(error)}
+    if what == "set_save":
+        return {"ok": True, "title": f"Set '{name}' guardado", "body": f"{out} piezas"}
+    out = list(out or [])
+    ver = next((r for r in out if r.startswith("verificacion")), "")
+    pieces = [r for r in out if not r.startswith("verificacion")]
+    fails = [r.split(":")[0] for r in pieces if "✗" in r]
+    ok = not fails
+    if ver:
+        a, _, b = ver.rsplit(" ", 1)[-1].partition("/")
+        ok = ok and a == b
+    body = (ver.replace("verificacion en Equipamiento", "Verificado") if ver else
+            f"{len(pieces) - len(fails)}/{len(pieces)} piezas")
+    if fails:
+        body += " · fallo: " + ", ".join(fails)
+    return {"ok": ok, "title": f"Set '{name}' " + ("aplicado" if ok else "aplicado con errores"), "body": body}
+
+
 def overview_missing(data):
     return [label for key, label, _kind in OVERVIEW_KEYS if not data["layout"].get(key)]
 
@@ -527,6 +550,7 @@ class SetJob:
         elif icons:
             self.log("  (no pude medir el tamaño del icono en la cuadricula; se busca solo con la miniatura)")
         self.log(f"Set '{name}' guardado ({len(pieces)} piezas).")
+        return len(pieces)
 
     def _parent(self, slots):
         route = next((r for _k, _l, r in slots if r), None)
@@ -543,6 +567,8 @@ class SetJob:
         except SetError as exc:
             self.log(f"  (sin captura de equipamiento: {exc})")
             return "", {}
+        self.status("Equipamiento: esperando la pose del personaje para la captura")
+        self._sleep(POSE_WAIT)                  # al entrar el personaje se acomoda: captura cuando ya poso
         d = preview_dir(name)
         d.mkdir(parents=True, exist_ok=True)
         frame = self.frames()

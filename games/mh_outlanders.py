@@ -162,6 +162,8 @@ class MHOutlandersTab(QWidget):
             b = QPushButton(text)
             b.clicked.connect(slot)
             row.addWidget(b)
+        self.lbl_set_result = QLabel()
+        row.addWidget(self.lbl_set_result)
         row.addStretch()
         gl.addLayout(row)
         lay.addWidget(g)
@@ -254,6 +256,12 @@ class MHOutlandersTab(QWidget):
         super().resizeEvent(ev)
         if hasattr(self, "lbl_overview"):
             self._show_set()
+
+    def set_result(self, d):
+        """Como termino el ultimo Guardar/Aplicar (tambien sale en la notificacion de la bandeja)."""
+        color = "#3fb950" if d.get("ok") else "#d29922"
+        self.lbl_set_result.setText(f"<span style='color:{color}'>{'✓' if d.get('ok') else '⚠'} "
+                                    f"{d.get('title', '')} · {d.get('body', '')}</span>")
 
     def _slot_changed(self, key):
         val = self.cmb_slots[key].currentData() or ""

@@ -3447,7 +3447,7 @@ class MainWindow(QMainWindow):
         self.routes = RoutesClient(self, self.append_log, self._routes_closed,
                                    on_state=lambda st: self.t_mh and self.t_mh.debug_state(st),
                                    on_line=lambda line: self.t_mh and self.t_mh.debug_log(line),
-                                   on_event=lambda ev: self.t_mh and ev == "@sets" and self.t_mh.reload_sets())
+                                   on_event=self._routes_event)
         try:
             from games.mh_outlanders import MHOutlandersTab
             self.t_mh = MHOutlandersTab()
@@ -3829,7 +3829,8 @@ class MainWindow(QMainWindow):
         self.lbl_mode.setStyleSheet("font-weight: bold;")
         if self.tray:
             self.tray.setIcon(icon)
-            self.tray.setToolTip(f"{C.APP_NAME} - {text}")
+            busy = getattr(self, "_set_busy", "")
+            self.tray.setToolTip(f"{C.APP_NAME} - {text}" + (f"\n{busy}" if busy else ""))
         if hasattr(self, "hud"):
             self._update_hud()
 
@@ -3883,6 +3884,29 @@ class MainWindow(QMainWindow):
             if not self.routes.running():
                 return                                # (no se pudo: el juego esta cerrado, ya se aviso)
         self.routes.send(cmd)                         # si apenas arranco, la orden espera en su stdin
+
+    def _routes_event(self, ev):
+        """Eventos del proceso de rutas: @sets (cambio un set), @setbusy texto, @setdone {json}."""
+        if ev == "@sets":
+            if self.t_mh:
+                self.t_mh.reload_sets()
+        elif ev.startswith("@setbusy "):
+            self._set_busy = ev[9:]
+            self._update_tray()
+        elif ev.startswith("@setdone "):
+            try:
+                d = json.loads(ev[9:])
+            except ValueError:
+                return
+            self._set_busy = ""
+            self._update_tray()
+            self.append_log(f"[sets] {d.get('title', '')}: {d.get('body', '')}")
+            if self.tray:
+                icon = (QSystemTrayIcon.MessageIcon.Information if d.get("ok") else
+                        QSystemTrayIcon.MessageIcon.Warning)
+                self.tray.showMessage(d.get("title", "Sets"), d.get("body", ""), icon, 8000)
+            if self.t_mh:
+                self.t_mh.set_result(d)
 
     def _routes_closed(self):
         if self.engine_running():

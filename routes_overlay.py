@@ -1158,20 +1158,24 @@ class Overlay(QObject):
                           self.job_stop)
 
         def run():
+            out, err = None, None
             try:
                 if not self.touch.ready.wait(20):           # el overlay acaba de abrir: esperar los toques
                     raise SETS.SetError("los toques no conectaron")
-                (job.save if what == "set_save" else job.apply)(name)
-            except SETS.SetError as exc:
-                self.b.log.emit(f"Set '{name}': {exc}")
-            except M.MacroError as exc:
+                out = (job.save if what == "set_save" else job.apply)(name)
+            except (SETS.SetError, M.MacroError) as exc:
+                err = exc
                 self.b.log.emit(f"Set '{name}': {exc}")
             except Exception as exc:
-                self.b.log.emit(f"Set '{name}': error inesperado {exc!r}")
+                err = f"error inesperado {exc!r}"
+                self.b.log.emit(f"Set '{name}': {err}")
             finally:
+                say("@setdone " + json.dumps(SETS.summary(what, name, out, err), ensure_ascii=False))
                 self.b.job_done.emit()
 
-        self._log(("Guardando" if what == "set_save" else "Aplicando") + f" el set '{name}'…")
+        busy = ("Guardando" if what == "set_save" else "Aplicando") + f" el set '{name}'…"
+        self._log(busy)
+        say("@setbusy " + busy)
         self.job = threading.Thread(target=run, daemon=True)
         self.job.start()
 

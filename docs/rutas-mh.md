@@ -107,6 +107,7 @@ Guarda y vuelve a poner el arma y las 5 armaduras del aventurero que esté selec
    Al final te da un resumen por pieza.
 5. **Detener** corta en cualquier momento.
 5b. **Iconos de Equipamiento (opcional, recomendado).** En el overlay → Editar, con el juego en Aventurero/Equipamiento, marca *Icono del arma* (solo el dibujo) e *Iconos de armadura* (del borde de arriba del icono del yelmo al borde de abajo del de las grebas, solo el ancho del icono). Al guardar se toman los 6 iconos de esa pantalla y, en cada pantalla de pieza, se mide solo qué tamaño tiene el icono en la cuadrícula (sale en el log, p. ej. 0.68). Al aplicar se busca con el icono **y** con la miniatura, y al final vuelve a Equipamiento y compara los 6 iconos: `verificacion en Equipamiento: 6/6`.
+5c. **Guardar sin salir del juego: Alt + U** (se cambia en *Sticks y teclas especiales*). Sale una ventanita encima del juego con el nombre (sugiere el set seleccionado en la pestaña); Enter guarda, Esc cancela. Mientras escribes, el control está en pausa. Al terminar avisa en la bandeja.
 6. Al seleccionar un set en la lista se ve **cómo se guardó**: la pantalla de equipamiento de ese momento y, abajo, la miniatura y el nombre de cada pieza tal como se van a buscar.
 
 Limitaciones:

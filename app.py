@@ -786,6 +786,9 @@ class SticksTab(QWidget):
         self.cool_toggle = KeyField(allow_empty=True)
         self.cool_toggle.changed.connect(self.changed.emit)
         form.addRow("Perfil Enfriar:  Alt +", self.cool_toggle)
+        self.set_save = KeyField(allow_empty=True)
+        self.set_save.changed.connect(self.changed.emit)
+        form.addRow("Guardar set (MH Outlanders):  Alt +", self.set_save)
         hint = QLabel("Cambiar de perfil alterna entre los dos que eliges en la pestaña Juego (por ejemplo, Mejor "
                       "calidad para explorar y Maximo rendimiento para pelear). Perfil Enfriar pone el perfil para "
                       "bajar la temperatura y, otra vez, regresa al que tenias. La ventana del juego se reabre. "
@@ -826,6 +829,7 @@ class SticksTab(QWidget):
         self.chat_keyboard.setCurrentIndex(max(0, self.chat_keyboard.findData(sp.get("chat_keyboard", "uhid"))))
         self.profile_toggle.set_value(sp.get("profile_toggle", ""))
         self.cool_toggle.set_value(sp.get("cool_toggle", ""))
+        self.set_save.set_value(sp.get("set_save", ""))
 
     def store(self, cfg):
         for key, fs in self.fields.items():
@@ -840,6 +844,7 @@ class SticksTab(QWidget):
         cfg["special"]["chat_keyboard"] = self.chat_keyboard.currentData() or "uhid"
         cfg["special"]["profile_toggle"] = self.profile_toggle.value()
         cfg["special"]["cool_toggle"] = self.cool_toggle.value()
+        cfg["special"]["set_save"] = self.set_save.value()
 
 
 def _dspin(lo, hi, step, decimals=2, suffix=""):
@@ -3804,6 +3809,8 @@ class MainWindow(QMainWindow):
             self.toggle_profile()
         elif line == "Perfil: enfriar":
             self.toggle_cool()
+        elif line == "Set: guardar":
+            self._quick_save_set()
 
     def _mode_changed(self, name):
         self._mode_name = name
@@ -3884,6 +3891,32 @@ class MainWindow(QMainWindow):
             if not self.routes.running():
                 return                                # (no se pudo: el juego esta cerrado, ya se aviso)
         self.routes.send(cmd)                         # si apenas arranco, la orden espera en su stdin
+
+    def _quick_save_set(self):
+        """Alt + U jugando: ventanita con el nombre y a guardar el set puesto, sin ir a la app."""
+        if self.t_mh is None or getattr(self, "_quick_dlg", None) is not None:
+            return
+        if not self.game_running():
+            if self.tray:
+                self.tray.showMessage("Guardar set", "Abre el juego primero", QSystemTrayIcon.MessageIcon.Warning, 5000)
+            return
+        if self.routes.running():
+            if self.tray:
+                self.tray.showMessage("Guardar set", "Ya se esta guardando o aplicando un set",
+                                      QSystemTrayIcon.MessageIcon.Warning, 5000)
+            return
+        from games.mh_outlanders import QuickSaveDialog
+        if self.engine_running():
+            self.engine.write(b"pause on\n")          # el teclado escribe el nombre, no controla
+        self._quick_dlg = QuickSaveDialog(self.t_mh.set_names(), self.t_mh.current_set_name())
+        try:
+            name = self._quick_dlg.ask()
+        finally:
+            self._quick_dlg = None
+        if name:
+            self._set_cmd({"cmd": "set_save", "name": name})    # la pausa sigue hasta que termine de guardar
+        elif self.engine_running() and not self.routes.running():
+            self.engine.write(b"pause off\n")
 
     def _routes_event(self, ev):
         """Eventos del proceso de rutas: @sets (cambio un set), @setbusy texto, @setdone {json}."""

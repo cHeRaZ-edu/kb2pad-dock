@@ -70,6 +70,7 @@ class EngineConfig:
         self.back_key = k(sp["mode_back"]) if sp.get("mode_back") else None
         self.profile_key = k(sp["profile_toggle"]) if sp.get("profile_toggle") else None
         self.cool_key = k(sp["cool_toggle"]) if sp.get("cool_toggle") else None
+        self.set_key = k(sp["set_save"]) if sp.get("set_save") else None
         self.chat_alt = k("KEY_LEFTALT")     # en el chat solo Alt izq: AltGr + Q escribe @
         self.mode_hotkeys = {}       # tecla -> nombre del modo
         for m in raw.get("modes") or []:
@@ -99,7 +100,7 @@ class EngineConfig:
         self.combo_delay = float(raw["combo_delay"])
         # atajos de kb2pad con Alt: no deben llegar a scrcpy (que tiene sus propios atajos con Alt)
         self.alt_hotkeys = frozenset(c for c in (self.chat_key, self.back_key, self.profile_key, self.cool_key,
-                                                 *self.mode_hotkeys) if c)
+                                                 self.set_key, *self.mode_hotkeys) if c)
         # tecla para comparar los filtros (vkBasalt/ReShade): pasa el escudo del teclado hasta scrcpy
         pk = C.filter_pass_key(raw)
         self.pass_keys = frozenset((k(pk),)) if pk else frozenset()
@@ -496,6 +497,10 @@ class Mapper:
             if ev.code == cfg.cool_key:
                 self.consumed.add(ev.code)
                 log("Perfil: enfriar")          # la GUI pone el perfil Enfriar (o regresa al anterior)
+                return
+            if ev.code == cfg.set_key:
+                self.consumed.add(ev.code)
+                log("Set: guardar")             # la GUI pregunta el nombre en una ventanita y guarda el set
                 return
             if ev.code == cfg.profile_key:
                 self.consumed.add(ev.code)

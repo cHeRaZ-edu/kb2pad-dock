@@ -13,7 +13,7 @@ import shutil
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QPixmap
-from PyQt6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+from PyQt6.QtWidgets import (QApplication, QCompleter, QDialog, QLineEdit, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
                              QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -23,6 +23,53 @@ import routes as R
 
 PIECE_ROW = 58                 # alto de cada pieza en la vista del set
 DATA_PATH = C.CONFIG_DIR / "mh_outlanders_rutas.json"
+
+
+class QuickSaveDialog(QDialog):
+    """Ventanita encima del juego (Alt + U): solo el nombre del set. Enter guarda, Esc cancela."""
+
+    def __init__(self, names, current=None):
+        super().__init__(None, Qt.WindowType.Dialog | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.FramelessWindowHint)
+        self.names = set(names)
+        self.setWindowTitle("Guardar set")
+        self.setStyleSheet("QDialog{background:#14171c;border:1px solid #d29922;border-radius:8px}"
+                           "QLabel{color:#e6edf3} QLineEdit{background:#0d1117;color:#e6edf3;border:1px solid "
+                           "#30363d;border-radius:4px;padding:6px;font-size:16px}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.addWidget(QLabel("<b>Guardar el set que traes puesto</b>"))
+        self.edit = QLineEdit(current or "")
+        self.edit.selectAll()
+        self.edit.setPlaceholderText("nombre del set")
+        comp = QCompleter(sorted(self.names))
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.edit.setCompleter(comp)
+        self.edit.textChanged.connect(self._hint)
+        self.edit.returnPressed.connect(self.accept)
+        lay.addWidget(self.edit)
+        self.lbl = QLabel()
+        self.lbl.setStyleSheet("color:#8b949e")
+        lay.addWidget(self.lbl)
+        self.setFixedWidth(380)
+        self._hint(self.edit.text())
+
+    def _hint(self, text):
+        t = text.strip()
+        self.lbl.setText("Enter: guardar · Esc: cancelar" if not t else
+                         (f"Enter reemplaza '{t}' · Esc: cancelar" if t in self.names else
+                          "Enter: guardar como set nuevo · Esc: cancelar"))
+
+    def ask(self):
+        scr = QApplication.primaryScreen().availableGeometry()
+        self.adjustSize()
+        self.move(scr.center().x() - self.width() // 2, scr.top() + scr.height() // 4)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.edit.setFocus()
+        ok = self.exec() == QDialog.DialogCode.Accepted
+        return self.edit.text().strip() if ok else ""
 
 
 class MHOutlandersTab(QWidget):
@@ -272,6 +319,12 @@ class MHOutlandersTab(QWidget):
             else:
                 d["slots"].pop(key, None)
         SETS.update(put)
+
+    def set_names(self):
+        return list(SETS.load()["sets"])
+
+    def current_set_name(self):
+        return self._current_set()
 
     def _current_set(self):
         it = self.lst_sets.currentItem()

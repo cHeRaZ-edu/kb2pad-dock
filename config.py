@@ -252,6 +252,7 @@ DEFAULT_CONFIG = {
         "chat_keyboard": "uhid",     # uhid = teclado fisico (Android oculta su teclado); sdk = teclado del cel
         "profile_toggle": "KEY_L",   # Alt + L: alterna entre los dos perfiles de video (reabre la ventana)
         "cool_toggle": "KEY_E",      # Alt + E: perfil Enfriar y de regreso al que tenias
+        "set_save": "KEY_U",         # Alt + U: guardar el set que traes puesto (MH Outlanders), sin ir a la app
     },
     "sticks": {   # (arriba, abajo, izquierda, derecha)
         "move": ["KEY_W", "KEY_S", "KEY_A", "KEY_D"],
@@ -773,7 +774,7 @@ def validate(cfg):
 
     hotkeys, names = {}, set()
     for k, label in (("chat", "Chat"), ("mode_back", "Volver de modo"), ("profile_toggle", "Perfil de video"),
-                     ("cool_toggle", "Perfil Enfriar")):
+                     ("cool_toggle", "Perfil Enfriar"), ("set_save", "Guardar set")):
         hk = cfg["special"].get(k) or ""
         if hk and check(hk, f"Atajo {label}"):
             if hk in hotkeys:

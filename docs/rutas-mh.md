@@ -99,7 +99,7 @@ Guarda y vuelve a poner el arma y las 5 armaduras del aventurero que esté selec
    Se dibuja en morado.
 3. **Guardar set actual…** (pestaña, con el set puesto): captura la pantalla de equipamiento completa (la vista previa del set en la pestaña; más adelante, de ahí se puede leer con OCR), visita las 6 pantallas y guarda el título, la línea "Equipado en" y la miniatura de la celda seleccionada (la del borde amarillo, que es la equipada).
 4. **Aplicar:** en cada pieza, si el título ya coincide, la deja. Si no:
-   1. Escanea **toda la cuadrícula sin tocar**. Compara la miniatura en color y por bordes, ignorando las esquinas de cada celda: retrato de quien la trae puesta, pulgar, rareza y elemento.
+   1. Escanea **toda la cuadrícula sin tocar**. Desliza la miniatura de arriba a abajo por cada columna (tras un scroll las filas quedan a medias y arriba están "Recomendado" y el letrero "En posesión actualmente"). Compara color y bordes, ignorando las esquinas de cada celda: retrato de quien la trae puesta, pulgar, rareza y elemento.
    2. Solo toca la celda parecida y confirma con el título.
    3. Toca Equipar y confirma con "Equipado en".
    4. Si no hay ninguna parecida en lo visible, hace scroll lento.

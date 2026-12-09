@@ -13,13 +13,15 @@ Pantalla de pieza (las 6 tienen el mismo diseño), se calibra una vez en el over
 Guardar: por cada pieza, ruta a su pantalla; al entrar el panel ya muestra la equipada. Se guardan su
 titulo, su linea "Equipado en" y la miniatura de la primera celda (la equipada sale primero).
 Aplicar: por cada pieza, ruta a su pantalla. Si el titulo ya coincide, se deja. Si no, se escanea toda la
-cuadricula sin tocar (miniatura en color y bordes, sin las esquinas: retrato de quien la trae, pulgar,
-rareza, elemento); solo se toca la celda parecida y se confirma con el titulo, luego Equipar y "Equipado en".
-Si en lo visible no hay ninguna parecida, scroll y otra vez.
+cuadricula sin tocar: la miniatura (color y bordes, sin las esquinas: retrato de quien la trae, pulgar,
+rareza, elemento) se desliza por cada columna, porque tras un scroll las filas quedan a medias y arriba estan
+"Recomendado" y el letrero "En posesion actualmente". Solo se toca donde se parece y se confirma con el
+titulo, luego Equipar y "Equipado en". Si en lo visible no hay ninguna parecida, scroll y otra vez.
 
 Limitacion conocida: si mejoraste la pieza (IV -> V) el titulo cambia y ya no coincide.
 """
 import datetime
+import operator
 import random
 import re
 import shutil
@@ -42,10 +44,10 @@ LAYOUT_KEYS = [("title", "Titulo", "rect"), ("equipped", "'Equipado en…'", "re
 
 TITLE_THR = 0.90            # el mismo nombre da ~0.95+; otra pieza < 0.4 (con tus capturas)
 EQUIPPED_THR = 0.80
-THUMB_THR = 0.60            # miniatura: la correcta da ~0.75-0.85, las demas ~0.4-0.65
+THUMB_THR = 0.60            # miniatura: la correcta da ~0.77-0.91 (entre capturas), las demas < 0.65
 SCREEN_WAIT = 0.7           # al entrar a la pantalla de pieza (animacion)
 CELL_WAIT = 0.55            # tras tocar una celda, el panel cambia
-MAX_SCROLLS = 8
+MAX_SCROLLS = 14
 
 
 class SetError(RuntimeError):
@@ -139,19 +141,24 @@ def score(frame, w):
 
 
 # ---------- miniaturas: solo el dibujo de la pieza, en color, sin las esquinas
+# La cuadricula NO queda alineada despues de un scroll (y arriba estan "Recomendado" y el letrero
+# "En posesion actualmente"), asi que no se comparan celdas fijas: la miniatura se desliza por cada
+# columna, de arriba a abajo, y se toca donde aparezca.
 TW, TH = 28, 32
-SHIFT = 2                   # tolera que la celda este corrida +/- 2 pixeles de la miniatura
+INNER = 0.12                # parte interior de la celda: sin el marco ni el brillo de la seleccionada
+SHIFT = 3                   # holgura horizontal (px de miniatura) por si la calibracion no es exacta
+STEP = 2                    # paso vertical de la primera pasada
 
 
 def _keep(x, y):
     fx, fy = (x + 0.5) / TW, (y + 0.5) / TH
-    if fx < 0.30 and fy < 0.30:
+    if fx < 0.27 and fy < 0.27:
         return False        # elemento (armas)
-    if fx > 0.66 and fy < 0.34:
+    if fx > 0.68 and fy < 0.32:
         return False        # retrato de quien la trae puesta
-    if fx < 0.34 and fy > 0.70:
+    if fx < 0.30 and fy > 0.72:
         return False        # pulgar
-    if fx > 0.42 and fy > 0.74:
+    if fx > 0.40 and fy > 0.77:
         return False        # rareza
     return True
 
@@ -159,9 +166,8 @@ def _keep(x, y):
 MASK = [(x, y) for y in range(TH) for x in range(TW) if _keep(x, y)]
 
 
-def _channels(frame, rect, w, h):
-    img = M._crop(frame, M._px_rect(frame, rect)).scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
-                                                          Qt.TransformationMode.SmoothTransformation)
+def _rgb(img, w, h):
+    img = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
     img = img.convertToFormat(QImage.Format.Format_RGB888)
     bpl = img.bytesPerLine()
     raw = bytes(img.constBits().asarray(bpl * h))
@@ -174,50 +180,95 @@ def _channels(frame, rect, w, h):
     return ch
 
 
-def _feats(ch, w, h, dx=0, dy=0):
-    """(color, bordes) de la zona sin esquinas, desplazada dx, dy dentro de una zona mas grande."""
+def template_from(cell_img):
+    """Miniatura de una celda completa (QImage del paso de la cuadricula): solo su parte interior."""
+    w, h = cell_img.width(), cell_img.height()
+    inner = cell_img.copy(round(w * INNER), round(h * INNER), round(w * (1 - 2 * INNER)), round(h * (1 - 2 * INNER)))
+    return {"rgb": [list(c) for c in _rgb(inner, TW, TH)], "inner": INNER}
+
+
+def template(frame, cell):
+    return template_from(M._crop(frame, M._px_rect(frame, cell)))
+
+
+def piece_template(piece):
+    """La guardada; si el set es de antes, se saca del recorte de vista previa (no hace falta re-guardar)."""
+    if piece.get("tmpl"):
+        return piece["tmpl"]
+    path = (piece.get("preview") or {}).get("thumb")
+    if path:
+        img = QImage(path)
+        if not img.isNull():
+            return template_from(img)
+    return None
+
+
+def _tfeats(tm):
+    ch = tm["rgb"]
     col, edge = [], []
-    hps = [M.highpass(c, w, h) for c in ch]
-    for c, hp in zip(ch, hps):
+    for c in ch:
+        hp = M.highpass(c, TW, TH)
         for x, y in MASK:
-            i = (y + dy) * w + (x + dx)
-            col.append(c[i])
-            edge.append(hp[i])
-    return col, edge
+            col.append(c[y * TW + x])
+            edge.append(hp[y * TW + x])
+    return M._prep(col), M._prep(edge)
 
 
-def thumb(frame, rect):
-    """Miniatura guardada de una pieza (exacta, sin margen)."""
-    col, edge = _feats(_channels(frame, rect, TW, TH), TW, TH)
-    return {"col": col, "edge": edge}
+def _dot(a, b):
+    return sum(map(operator.mul, a, b))
 
 
-def cell_score(frame, rect, saved):
-    """Parecido (-1..1) de una celda con la miniatura guardada: color + bordes, buscando +/- SHIFT."""
-    x0, y0, x1, y1 = rect
-    cw, ch_ = (x1 - x0) / TW, (y1 - y0) / TH
-    big = [x0 - SHIFT * cw, y0 - SHIFT * ch_, x1 + SHIFT * cw, y1 + SHIFT * ch_]
-    w, h = TW + 2 * SHIFT, TH + 2 * SHIFT
-    chans = _channels(frame, big, w, h)
-    hps = [M.highpass(c, w, h) for c in chans]
-    pc, pe = M._prep(saved["col"]), M._prep(saved["edge"])
-    if not pc or not pe:
-        return -1.0
-    best = -1.0
-    for dy in range(2 * SHIFT + 1):
-        for dx in range(2 * SHIFT + 1):
-            col, edge = [], []
-            for c, hp in zip(chans, hps):
-                for x, y in MASK:
-                    i = (y + dy) * w + (x + dx)
-                    col.append(c[i])
-                    edge.append(hp[i])
-            qc, qe = M._prep(col), M._prep(edge)
-            if not qc or not qe:
-                continue
-            sc = (sum(a * b for a, b in zip(pc, qc)) + sum(a * b for a, b in zip(pe, qe))) / 2
+def find_in_grid(frame, layout, tm, thr=None):
+    """Busca la miniatura en la cuadricula visible, este como este el scroll.
+    -> (encontradas [(score, [x, y] centro para tocar)], mejor score visto)"""
+    thr = THUMB_THR if thr is None else thr
+    tc, te = _tfeats(tm)
+    if not tc or not te:
+        return [], -1.0
+    x0, y0, x1, y1 = layout["grid"]
+    cols, rows = int(layout.get("cols", 3)), int(layout.get("rows", 3))
+    pw, ph = (x1 - x0) / cols, (y1 - y0) / rows
+    sx, sy = TW / (pw * (1 - 2 * INNER)), TH / (ph * (1 - 2 * INNER))
+    mx = SHIFT / sx
+    W, H = round((x1 - x0 + 2 * mx) * sx), round((y1 - y0) * sy)
+    if H < TH:
+        return [], -1.0
+    sxa, sya = W / (x1 - x0 + 2 * mx), H / (y1 - y0)
+    chans = _rgb(M._crop(frame, M._px_rect(frame, [x0 - mx, y0, x1 + mx, y1])), W, H)
+    hps = [M.highpass(c, W, H) for c in chans]
+    offs = [y * W + x for x, y in MASK]
+
+    def at(xb, yb, edges=True):
+        base = yb * W + xb
+        qc = M._prep([c[base + o] for c in chans for o in offs])
+        if not qc:
+            return -1.0
+        if not edges:
+            return _dot(tc, qc)
+        qe = M._prep([hp[base + o] for hp in hps for o in offs])
+        return (_dot(tc, qc) + _dot(te, qe)) / 2 if qe else -1.0
+
+    found, best = [], -1.0
+    gap = 0.5 * ph * sya                                  # dos piezas no pueden estar mas cerca que esto
+    for c in range(cols):
+        xc = round((mx + c * pw + INNER * pw) * sxa)
+        # 1a pasada: solo color (tolera estar corrido); 2a: color + bordes alrededor de los 3 mejores
+        coarse = sorted(((at(xc, yb, False), yb) for yb in range(0, H - TH + 1, STEP)), reverse=True)
+        peaks = []
+        for _sc, yb in coarse:
+            if len(peaks) >= 3:
+                break
+            if all(abs(yb - p) > gap for p in peaks):
+                peaks.append(yb)
+        for yp in peaks:
+            sc, bx, by = max((at(xb, yb), xb, yb)
+                             for yb in range(max(0, yp - STEP), min(H - TH, yp + STEP) + 1)
+                             for xb in range(max(0, xc - SHIFT), min(W - TW, xc + SHIFT) + 1))
             best = max(best, sc)
-    return best
+            if sc >= thr:
+                found.append((sc, [x0 - mx + (bx + TW / 2) / sxa, y0 + (by + TH / 2) / sya]))
+    found.sort(key=lambda t: -t[0])
+    return found, best
 
 
 def selected_cell(frame, layout):
@@ -290,7 +341,7 @@ class SetJob:
         data = load(self.path)
         slots = self._prepare(data)
         L = data["layout"]
-        cells = cell_rects(L)
+        cells = cell_rects(L, pad=0.0)
         pieces = {}
         overview = self._capture_overview(name, slots)
         for key, label, route in slots:
@@ -302,8 +353,8 @@ class SetJob:
             f = self.frames()
             sel = selected_cell(f, L)
             pieces[key] = {"title": grab(f, L["title"]), "equipped": grab(f, L["equipped"]),
-                           "thumb2": thumb(f, cells[sel]),
-                           "preview": save_previews(name, f, L, cell_rects(L, pad=0.0)[sel], key)}
+                           "tmpl": template(f, cells[sel]),
+                           "preview": save_previews(name, f, L, cells[sel], key)}
             self.log(f"  {label}: guardada (miniatura de la celda {sel + 1})")
         if not pieces:
             raise SetError("no se guardo ninguna pieza")
@@ -367,31 +418,30 @@ class SetJob:
         return result
 
     def _find_and_equip(self, label, piece, L):
-        """Escanea la cuadricula sin tocar: solo se toca la celda que se parece a la miniatura y se confirma
-        con el titulo. Si en lo visible no hay ninguna parecida, scroll."""
-        if "thumb2" not in piece:
+        """Busca la miniatura en la cuadricula sin tocar (deslizandola por cada columna, sirve aunque el scroll
+        deje las filas a medias); solo se toca donde se parece y se confirma con el titulo. Si no esta, scroll."""
+        tm = piece_template(piece)
+        if not tm:
             return False, "set guardado con una version vieja: vuelve a guardarlo"
-        cells = cell_rects(L)
         tapped = 0
         for page in range(MAX_SCROLLS + 1):
             self._check()
             f = self.frames()
             area = M.gray(M._crop(f, M._px_rect(f, L["grid"])), 32, 32)
             self.status(f"{label}: revisando la cuadricula (pagina {page + 1})")
-            scores = [cell_score(f, c, piece["thumb2"]) for c in cells]
-            order = sorted(range(len(cells)), key=scores.__getitem__, reverse=True)
-            self.log(f"  {label}: pagina {page + 1}, mejor celda {order[0] + 1} ({scores[order[0]]:.2f})")
-            for i in [i for i in order if scores[i] >= THUMB_THR][:3]:
+            hits, best = find_in_grid(f, L, tm)
+            self.log(f"  {label}: pagina {page + 1}, {len(hits)} parecida(s), mejor {best:.2f}")
+            for sc, pos in hits[:3]:
                 self._check()
                 tapped += 1
-                self.status(f"{label}: celda {i + 1} se parece ({scores[i]:.2f}), la reviso")
-                self.touch.tap(center(cells[i]), jitter=0.004)
+                self.status(f"{label}: se parece ({sc:.2f}), la reviso")
+                self.touch.tap(pos, jitter=0.004)
                 self._sleep(CELL_WAIT)
                 t = score(self.frames(), piece["title"])
                 if t < TITLE_THR:
-                    self.log(f"    celda {i + 1}: el titulo no coincide ({t:.2f})")
+                    self.log(f"    ({sc:.2f}) el titulo no coincide ({t:.2f})")
                     continue
-                self.log(f"  {label}: es la celda {i + 1} (titulo {t:.2f}); Equipar")
+                self.log(f"  {label}: encontrada (miniatura {sc:.2f}, titulo {t:.2f}); Equipar")
                 self.touch.tap(L["equip"], jitter=0.004)
                 self._sleep(0.9)
                 e = score(self.frames(), piece["equipped"])
@@ -410,7 +460,8 @@ class SetJob:
     def _swipe(self, grid):
         x0, y0, x1, y1 = grid
         cx = (x0 + x1) / 2
-        a, b = [cx, y0 + (y1 - y0) * 0.85], [cx, y0 + (y1 - y0) * 0.20]
+        # 55% de la cuadricula (~1.6 filas): asi toda pieza queda completa en alguna pagina
+        a, b = [cx, y0 + (y1 - y0) * 0.80], [cx, y0 + (y1 - y0) * 0.25]
         self.touch.down(a)
         for k in range(1, 16):
             t = k / 15

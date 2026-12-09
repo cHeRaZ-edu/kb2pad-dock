@@ -220,7 +220,7 @@ class MHOutlandersTab(QWidget):
                     lbl.setPixmap(pix.scaledToHeight(lbl.height() - 4, Qt.TransformationMode.SmoothTransformation))
         if not st:
             self.lbl_set_info.setText("")
-        elif old or any("thumb2" not in p for p in pieces.values()):
+        elif old or any(not SETS.piece_template(p) for p in pieces.values()):
             self.lbl_set_info.setText("<span style='color:#b08800'>Este set se guardo con una version anterior: "
                                       "ponte el set en el juego y vuelve a guardarlo con el mismo nombre.</span>")
         else:

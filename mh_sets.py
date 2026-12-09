@@ -34,7 +34,8 @@ import config as C
 import macros as M
 
 SETS_PATH = C.CONFIG_DIR / "mh_outlanders_sets.json"
-PREVIEW_DIR = C.CONFIG_DIR / "mh_outlanders_sets"      # recortes para ver que se guardo (no se usan para comparar)
+PREVIEW_DIR = C.CONFIG_DIR / "mh_outlanders_sets"      # recortes para ver que se guardo
+DEBUG_DIR = PREVIEW_DIR / "_depuracion"                 # capturas del ultimo Aplicar
 SLOTS = [("arma", "Arma"), ("cabeza", "Cabeza"), ("pecho", "Pecho"), ("brazos", "Brazos"),
          ("cintura", "Cintura"), ("piernas", "Piernas")]
 GUESS = {"arma": ("arma",), "cabeza": ("yelmo", "cabeza", "casco"), "pecho": ("cota", "pecho"),
@@ -397,6 +398,8 @@ class SetJob:
             raise SetError(f"no existe el set '{name}'")
         L = data["layout"]
         result = []
+        shutil.rmtree(DEBUG_DIR, ignore_errors=True)
+        self.log(f"Aplicar '{name}' (busqueda deslizante; capturas de depuracion en {DEBUG_DIR})")
         for key, label, route in slots:
             self._check()
             piece = st["pieces"].get(key)
@@ -407,17 +410,19 @@ class SetJob:
                 continue
             self._goto(label, route)
             f = self.frames()
-            t = score(f, piece["title"])
-            if t >= TITLE_THR and score(f, piece["equipped"]) >= EQUIPPED_THR:
+            t, e = score(f, piece["title"]), score(f, piece["equipped"])
+            self._dbg(f, f"{key}_0_entrar")
+            if t >= TITLE_THR and e >= EQUIPPED_THR:
                 self.log(f"  {label}: ya la traes puesta ({t:.2f})")
                 result.append(f"{label}: ✓ ya estaba")
                 continue
-            ok, why = self._find_and_equip(label, piece, L)
+            self.log(f"  {label}: titulo {t:.2f}, 'Equipado en' {e:.2f} -> la busco")
+            ok, why = self._find_and_equip(label, piece, L, key)
             result.append(f"{label}: " + ("✓ equipada" if ok else f"✗ {why}"))
         self.log(f"Set '{name}': " + " · ".join(result))
         return result
 
-    def _find_and_equip(self, label, piece, L):
+    def _find_and_equip(self, label, piece, L, key="pieza"):
         """Busca la miniatura en la cuadricula sin tocar (deslizandola por cada columna, sirve aunque el scroll
         deje las filas a medias); solo se toca donde se parece y se confirma con el titulo. Si no esta, scroll."""
         tm = piece_template(piece)
@@ -430,6 +435,7 @@ class SetJob:
             area = M.gray(M._crop(f, M._px_rect(f, L["grid"])), 32, 32)
             self.status(f"{label}: revisando la cuadricula (pagina {page + 1})")
             hits, best = find_in_grid(f, L, tm)
+            self._dbg(f, f"{key}_p{page + 1}")
             self.log(f"  {label}: pagina {page + 1}, {len(hits)} parecida(s), mejor {best:.2f}")
             for sc, pos in hits[:3]:
                 self._check()
@@ -437,14 +443,18 @@ class SetJob:
                 self.status(f"{label}: se parece ({sc:.2f}), la reviso")
                 self.touch.tap(pos, jitter=0.004)
                 self._sleep(CELL_WAIT)
-                t = score(self.frames(), piece["title"])
+                ft = self.frames()
+                t = score(ft, piece["title"])
+                self._dbg(ft, f"{key}_p{page + 1}_toque{tapped}")
                 if t < TITLE_THR:
                     self.log(f"    ({sc:.2f}) el titulo no coincide ({t:.2f})")
                     continue
                 self.log(f"  {label}: encontrada (miniatura {sc:.2f}, titulo {t:.2f}); Equipar")
                 self.touch.tap(L["equip"], jitter=0.004)
                 self._sleep(0.9)
-                e = score(self.frames(), piece["equipped"])
+                fe = self.frames()
+                e = score(fe, piece["equipped"])
+                self._dbg(fe, f"{key}_equipar")
                 if e >= EQUIPPED_THR:
                     return True, ""
                 return False, f"toque Equipar pero no veo 'Equipado en' ({e:.2f})"
@@ -456,6 +466,16 @@ class SetJob:
             if same_area(area, M.gray(M._crop(f2, M._px_rect(f2, L["grid"])), 32, 32)):
                 break                                   # ya no se mueve: fin del inventario
         return False, f"no la encontre ({page + 1} paginas, {tapped} revisadas)"
+
+    def _dbg(self, img, name):
+        """Captura de cada paso del ultimo Aplicar, para revisar por que no encontro una pieza."""
+        try:
+            DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+            if img.width() > 1280:
+                img = img.scaledToWidth(1280, Qt.TransformationMode.SmoothTransformation)
+            img.save(str(DEBUG_DIR / f"{name}.jpg"), "JPG", 85)
+        except Exception:
+            pass
 
     def _swipe(self, grid):
         x0, y0, x1, y1 = grid

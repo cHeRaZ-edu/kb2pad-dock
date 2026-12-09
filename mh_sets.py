@@ -43,12 +43,13 @@ GUESS = {"arma": ("arma",), "cabeza": ("yelmo", "cabeza", "casco"), "pecho": ("c
 LAYOUT_KEYS = [("title", "Titulo", "rect"), ("equipped", "'Equipado en…'", "rect"), ("grid", "Cuadricula", "rect"),
                ("equip", "Boton Equipar", "point")]
 
-TITLE_THR = 0.90            # el mismo nombre da ~0.95+; otra pieza < 0.4 (con tus capturas)
+TITLE_THR = 0.80            # el mismo nombre da ~0.94-0.97; otra pieza < 0.4 (con tus capturas)
 EQUIPPED_THR = 0.80
 VERIFY_THR = 0.80           # icono en Equipamiento: el mismo da ~0.97-1.0, otro < 0.4
 THUMB_THR = 0.60            # miniatura: la correcta da ~0.77-0.91 (entre capturas), las demas < 0.65
 SCREEN_WAIT = 0.7           # al entrar a la pantalla de pieza (animacion)
-CELL_WAIT = 0.55            # tras tocar una celda, el panel cambia
+CELL_WAIT = 0.4             # tras tocar una celda, el panel cambia (luego se espera al titulo)
+TITLE_WAIT = 3.0            # maximo para que el titulo / 'Equipado en' aparezca
 MAX_SCROLLS = 14
 
 
@@ -644,8 +645,7 @@ class SetJob:
                 self.status(f"{label}: se parece ({sc:.2f}), la reviso")
                 self.touch.tap(pos, jitter=0.004)
                 self._sleep(CELL_WAIT)
-                ft = self.frames()
-                t = score(ft, piece["title"])
+                t, ft = self._wait_score(piece["title"], TITLE_THR, TITLE_WAIT)
                 self._dbg(ft, f"{key}_p{page + 1}_toque{tapped}")
                 if t < TITLE_THR:
                     self.log(f"    ({sc:.2f}) el titulo no coincide ({t:.2f})")
@@ -653,8 +653,7 @@ class SetJob:
                 self.log(f"  {label}: encontrada (miniatura {sc:.2f}, titulo {t:.2f}); Equipar")
                 self.touch.tap(L["equip"], jitter=0.004)
                 self._sleep(0.9)
-                fe = self.frames()
-                e = score(fe, piece["equipped"])
+                e, fe = self._wait_score(piece["equipped"], EQUIPPED_THR, TITLE_WAIT)
                 self._dbg(fe, f"{key}_equipar")
                 if e >= EQUIPPED_THR:
                     return True, ""
@@ -667,6 +666,20 @@ class SetJob:
             if same_area(area, M.gray(M._crop(f2, M._px_rect(f2, L["grid"])), 32, 32)):
                 break                                   # ya no se mueve: fin del inventario
         return False, f"no la encontre ({page + 1} paginas, {tapped} revisadas)"
+
+    def _wait_score(self, w, thr, timeout):
+        """El panel entra con animacion y la captura llega con retraso: revisa varias veces hasta que pase
+        el umbral o se acabe el tiempo. -> (mejor score, frame de ese score)"""
+        end = time.monotonic() + timeout
+        best, bf = -1.0, None
+        while True:
+            f = self.frames()
+            sc = score(f, w)
+            if sc > best:
+                best, bf = sc, f
+            if sc >= thr or time.monotonic() >= end:
+                return best, bf
+            self._sleep(0.2)
 
     def _dbg(self, img, name):
         """Captura de cada paso del ultimo Aplicar, para revisar por que no encontro una pieza."""

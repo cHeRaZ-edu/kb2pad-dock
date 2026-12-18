@@ -501,8 +501,9 @@ class Runner:
                         arrived = True
                         self.last = sid
                         break
-                    if now - t0 > limit + 2 * SETTLE_S + 1.0:   # tope: no quedarse colgado
-                        break
+                    # (sin tope aqui: con capturas lentas el destino puede aparecer ya pasado el limite y
+                    # hay que darle al menos una captura mas para confirmarlo; si parpadea, since vuelve a
+                    # None y el ciclo termina por tiempo)
                 else:
                     since = None
                     # el tap no entro (seguimos en el origen reconocido): se repite una vez

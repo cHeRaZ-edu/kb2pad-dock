@@ -824,7 +824,8 @@ class Overlay(QObject):
             if self.runner is None or not self.runner.running:
                 try:
                     img = self.source.grab()
-                    sid, score, sc = self.rec.identify(img)
+                    # empate entre testigos parecidos: se queda en la que ya reconocia
+                    sid, score, sc = self.rec.identify(img, [self.here] if self.here_ok else [])
                     cur = sid
                     if cur is None and self.assumed and not self.rmap.witness(self.assumed):
                         cur = self.assumed
@@ -843,7 +844,11 @@ class Overlay(QObject):
     def _where(self, path, score, ok, scores):
         prev = self.here
         self.here, self.here_score, self.here_ok = path, score, ok
-        if path is None:
+        tied = self.rec.ties(scores) if path is None and scores else []
+        if path is None and len(tied) > 1:
+            txt = ("Aqui: <span style='color:#ff9a3c'>? empate " +
+                   " / ".join(f"{t} {scores[t]:.2f}" for t in tied[:3]) + "</span>")
+        elif path is None:
             txt = "Aqui: <span style='color:#ff9a3c'>? desconocida</span>"
         elif ok:
             txt = f"Aqui: <span style='color:#3fdc6f'>{path} ✓ {score:.2f}</span>"
@@ -1183,7 +1188,7 @@ class Overlay(QObject):
         """Desde el hilo del set: corre una ruta y espera (si se pausa por error, espera tu F8)."""
         r = R.Runner(self.rmap, self.source.grab, RouteActions(self.touch), Hooks(self.b), [])
         self.runner = r
-        r.start(goal, "continue", assumed=self.assumed)
+        r.start(goal, "continue", assumed=self.assumed, last=self.here if self.here_ok else None)
         r.thread.join()
         self.assumed = r.assumed
         return r.reached and not self.job_stop.is_set()
@@ -1270,7 +1275,8 @@ class Overlay(QObject):
         goal = self.sel or "/"
         bps = [p for p, s in self.rmap.screens.items() if s.get("bp")]
         self.runner = R.Runner(self.rmap, self.source.grab, RouteActions(self.touch), Hooks(self.b), bps)
-        self.runner.start(goal, mode, assumed=self.assumed or (self.here if not self.here_ok else None))
+        self.runner.start(goal, mode, assumed=self.assumed or (self.here if not self.here_ok else None),
+                          last=self.here if self.here_ok else None)
         self.canvas.status = f"▶ ir a {goal}"
         self.canvas.update()
 

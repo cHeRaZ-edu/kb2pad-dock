@@ -190,18 +190,39 @@ class Recognizer:
             out[sid] = best_score(ms, grids[key], w["size"])
         return out
 
-    def identify(self, img):
-        """(pantalla o None, puntaje, todos los puntajes). Necesita pasar el umbral y ganarle al segundo."""
-        sc = self.scores(img)
+    def _thr(self, sid):
+        return self.profile["screens"][sid].get("threshold", self.profile.get("threshold", 0.80))
+
+    def ties(self, sc):
+        """Pantallas que pasan el umbral y quedan a menos de min_gap de la primera (empatadas)."""
         if not sc:
-            return None, 0.0, sc
+            return []
+        gap = self.profile.get("min_gap", 0.04)
+        best = max(sc.values())
+        return sorted((s for s, v in sc.items() if v >= self._thr(s) and best - v < gap),
+                      key=lambda s: sc[s], reverse=True)
+
+    def identify(self, img, prefer=()):
+        """(pantalla o None, puntaje, todos los puntajes). Necesita pasar el umbral y ganarle al segundo.
+        prefer: pantallas esperadas (el destino de un tap, la ultima reconocida). Si dos testigos se parecen
+        y empatan (los dos 0.99), gana la esperada en vez de quedar "desconocida"."""
+        sc = self.scores(img)
+        sid, score = self.decide(sc, prefer)
+        return sid, score, sc
+
+    def decide(self, sc, prefer=()):
+        if not sc:
+            return None, 0.0
         ranked = sorted(sc.items(), key=lambda kv: kv[1], reverse=True)
         sid, best = ranked[0]
         second = ranked[1][1] if len(ranked) > 1 else -1.0
-        thr = self.profile["screens"][sid].get("threshold", self.profile.get("threshold", 0.80))
-        if best >= thr and best - second >= self.profile.get("min_gap", 0.04):
-            return sid, best, sc
-        return None, best, sc
+        if best >= self._thr(sid) and best - second >= self.profile.get("min_gap", 0.04):
+            return sid, best
+        tied = self.ties(sc)
+        for p in prefer or ():
+            if p in tied:
+                return p, sc[p]
+        return None, best
 
 
 # ================================================================ captura

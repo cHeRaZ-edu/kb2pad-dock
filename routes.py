@@ -33,6 +33,9 @@ DELAY = 0.6                 # pausa antes del tap: la pantalla termina su animac
 SETTLE_S = 0.35             # al llegar: el testigo tiene que seguir coincidiendo este tiempo (no a media animacion)
 RETRY_S = 1.6               # si sigues en el origen tanto tiempo despues del tap, se repite el tap (una vez)
 MAX_BACKS = 3               # pantalla desconocida: Atras a lo mucho 3 veces seguidas
+LOOK_S = 2.5                # "¿donde estoy?": sigue mirando este tiempo antes de darla por desconocida
+MIN_TRIES = 5               # y al menos estas capturas (con adb screencap cada una tarda ~0.5 s)
+LOOK_GAP = 0.15             # pausa entre capturas al mirar
 PHASES = ("antes", "controlador", "espera", "despues")
 
 
@@ -274,14 +277,17 @@ class Runner:
         self.cmds = queue.Queue()
         self.mode = "continue"
         self.assumed = None                     # pantalla sin testigo a la que se supone que llegaste
+        self.last = None                        # ultima pantalla reconocida (desempata testigos parecidos)
+        self._tie_said = set()
         self.thread = None
         self.paused = False
         self.reached = False
         self._bp_done = None
 
     # ---------- control desde la interfaz
-    def start(self, goal, mode="continue", assumed=None):
+    def start(self, goal, mode="continue", assumed=None, last=None):
         self.mode, self.assumed = mode, assumed
+        self.last = last
         self.reached = False
         self.thread = threading.Thread(target=self._main, args=(goal,), daemon=True)
         self.thread.start()
@@ -328,9 +334,44 @@ class Runner:
         except queue.Empty:
             pass
 
-    def _look(self):
-        img = self.frames()
-        sid, score, scores = self.rec.identify(img)
+    def _expect(self, *paths):
+        """Pantallas que cuentan como esperadas: las rutas y, si son grupo, sus hijas."""
+        out = []
+        for p in paths:
+            if not p:
+                continue
+            out.append(p)
+            if self.rmap.is_group(p):
+                out += [c for c in self.rmap.screens if self.rmap.in_group(p, c)]
+        return out
+
+    def _say_tie(self, scores):
+        tied = self.rec.ties(scores)
+        key = tuple(sorted(tied))
+        if len(tied) > 1 and key not in self._tie_said:
+            self._tie_said.add(key)
+            self.h.log("  empate de testigos: " + ", ".join(f"{t} {scores[t]:.2f}" for t in tied) +
+                       " (se parecen: ponle a una algo que la otra no tenga)")
+
+    def _look(self, wait=LOOK_S, prefer=()):
+        """¿Donde estoy? No decide con una sola captura: si no reconoce la pantalla (todavia esta animando,
+        el icono no ha aparecido), sigue mirando hasta wait segundos y al menos MIN_TRIES capturas."""
+        prefer = self._expect(*prefer, self.last)
+        t0, tries = time.monotonic(), 0
+        while True:
+            self._check_stop()
+            img = self.frames()
+            tries += 1
+            sid, score, scores = self.rec.identify(img, prefer)
+            if sid is not None or not self.rec.ms:
+                break
+            self.h.where(None, score, False, scores)
+            if time.monotonic() - t0 >= wait and tries >= MIN_TRIES:
+                self._say_tie(scores)
+                break
+            time.sleep(LOOK_GAP)
+        if sid is not None:
+            self.last = sid
         cur = sid
         if cur is None and self.assumed and not self.rmap.witness(self.assumed):
             cur = self.assumed
@@ -443,17 +484,24 @@ class Runner:
         if self.rmap.can_see(to):
             limit = float(e.get("wait", 4.0))
             since = None                              # desde cuando coincide el destino
+            expect = self._expect(to)
+            tries = 0
             time.sleep(random.uniform(0.25, 0.45))
-            while time.monotonic() - t0 < limit:
+            # no basta el tiempo: con capturas lentas (adb) se veia 2-3 veces y se daba por perdido
+            while time.monotonic() - t0 < limit or tries < MIN_TRIES or since is not None:
                 self._check_stop()
                 img = self.frames()
-                sid, score, sc = self.rec.identify(img)
+                tries += 1
+                sid, score, sc = self.rec.identify(img, expect)
                 self.h.where(sid, score, sid is not None, sc)
                 now = time.monotonic()
                 if self.rmap.lands_in(to, sid):
                     since = since or now
                     if now - since >= SETTLE_S:      # estable: ya no esta a media animacion
                         arrived = True
+                        self.last = sid
+                        break
+                    if now - t0 > limit + 2 * SETTLE_S + 1.0:   # tope: no quedarse colgado
                         break
                 else:
                     since = None
@@ -464,6 +512,8 @@ class Runner:
                         self.h.log(f"    sigo en {frm}: repito el {'Atras' if e['type'] == 'back' else 'tap'}")
                         act()
                 time.sleep(random.uniform(0.12, 0.25))
+            if not arrived:
+                self._say_tie(sc)
             self.assumed = None
         else:
             time.sleep(BLIND_WAIT + random.uniform(0, 0.3))
